@@ -32,6 +32,12 @@ final actor PositionManager {
     private var isProcessing = false
     private var lastTradeTimeStamp: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
     
+    private static let logDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "dd-MM-yyyy HH:mm:ss"
+        return formatter
+    }()
+    
     init(
         symbol: String,
         stop: Double = 50,
@@ -73,7 +79,7 @@ final actor PositionManager {
                 return .close
             }
             if shouldMomentumDown(signal.details, position: position, price: currentPrice),
-                await currentPnlPercentage(position, price: currentPrice) >= 0.006 {
+               await currentPnlPercentage(position, price: currentPrice) >= 0.006 {
                 await updateStopToBreakeven(position, price: currentPrice)
                 return .hold
 //                await close(position, takeStop: .takeProfit, currentPrice: currentPrice)
@@ -111,12 +117,12 @@ final actor PositionManager {
 //            }
             return .hold
         } else {
-            if signal.score > 0.8 /*&& signal.confidence > 0.5*/ && bestAsk > .zero {
+            if signal.score > 0.8 && bestAsk > .zero {
                 await open(side: .long, price: bestAsk, timestamp: timestamp)
                 return .openLong
             }
             
-            if signal.score < -0.8 /*&& signal.confidence > 0.5*/ && bestBid > .zero {
+            if signal.score < -0.8 && bestBid > .zero {
                 await open(side: .short, price: bestBid, timestamp: timestamp)
                 return .openShort
             }
@@ -131,7 +137,7 @@ final actor PositionManager {
             self.position?.stopPrice = stop
             
             print("""
-                    >: open \(position.side): price: \(position.entryPrice), stop: \(formatted(stop)), qty: \(formatted(position.qty))
+                    >: open \(position.side): price: \(formattedPrice(position.entryPrice)), stop: \(formattedPrice(stop)), qty: \(formattedQty(position.qty))
                   """
             )
         } else {
@@ -188,8 +194,8 @@ final actor PositionManager {
         let balance = await riskManager.accountBalance
         print(
           """
-                    close by \(closeType.rawValue), at price \(currentPrice), diff: \(formatted(diff)),
-                          balance: \(pnl > 0 ? "🟢" : "🔴"), \(formatted(balance)), pnl: \(String(format: "%+.2f", pnl)), date: \(Date(timeIntervalSince1970: Double(timestamp) / 1000.0))
+                    close by \(closeType.rawValue), at price \(formattedPrice(currentPrice)), diff: \(formattedPrice(diff)),
+                          balance: \(pnl > 0 ? "🟢" : "🔴"), \(formatted(balance)), pnl: \(String(format: "%+.2f", pnl)), date: \(formattedDate(timestamp))
           
           """
         )
@@ -212,8 +218,10 @@ final actor PositionManager {
 //        } catch {
 //            print(">: \(error)")
 //        }
-      
-        let stop = side == .long ? price - self.stop : price + self.stop
+        let stopPercent = 0.0025
+        let stopDistance = price * stopPercent
+        
+        let stop = side == .long ? price - stopDistance : price + stopDistance
         let qty = await riskManager.positionSize(entry: price, stop: stop)
         let position = Position(
             symbol: symbol,
@@ -226,7 +234,7 @@ final actor PositionManager {
         )
         let (_, pnl) = await riskManager.unreleasedPnl(position, price: price)
         print("""
-                >: open \(side): price: \(price), stop: \(stop), qty: \(qty), unreleasedPnl: \(String(format: "%+.2f", pnl)), date: \(Date(timeIntervalSince1970: Double(timestamp) / 1000.0))
+                >: open \(side): price: \(formattedPrice(price)), stop: \(formattedPrice(stop)), qty: \(formattedQty(qty)), unreleasedPnl: \(String(format: "%+.2f", pnl)), date: \(formattedDate(timestamp))
               """
         )
         self.position = position
@@ -234,29 +242,23 @@ final actor PositionManager {
     
     private func updateStopToBreakeven(
         _ position: Position,
-        price: Double,
-        minMove: Double = 10
+        price: Double
     ) async {
         var current = position
-        let moveDelta = minMove / Double(scale.priceScale)
-        // Проверка 1: Стоп уже находится в безубытке (или лучше)
-        if (current.side == .long && current.stopPrice >= current.entryPrice + moveDelta) ||
-           (current.side == .short && current.stopPrice <= current.entryPrice - moveDelta) {
+        let initialStopDistance = abs(current.entryPrice - current.stopPrice)
+        let triggerDistance = initialStopDistance * 1.2
+        if (current.side == .long && current.stopPrice >= current.entryPrice) ||
+            (current.side == .short && current.stopPrice <= current.entryPrice) {
             return
         }
-        
-//        // Проверка 2: Ушла ли цена достаточно далеко в плюс
-//        guard
-//            current.side == .long ? (price >= current.entryPrice + minMove)
-//                                  : (price <= current.entryPrice - minMove)
-//        else {
-//            return
-//        }
-        let newStop = current.entryPrice + (moveDelta * current.side.sign)
+        let currentMove = current.side == .long ? price - current.entryPrice : current.entryPrice - price
+        guard currentMove >= triggerDistance else { return }
+        let safetyPlus = initialStopDistance * 0.05
+        let newStop = current.entryPrice + (safetyPlus * Double(current.side.sign))
         let (diff, pnl) = await riskManager.unreleasedPnl(position, price: newStop)
         
         print("""
-                        breakeven (\(formatted(diff))): stop: \(current.stopPrice) -> \(newStop), unrealised pnl: \(String(format: "%+.2f", pnl))
+                        breakeven (\(formatted(diff))): stop: \(formattedPrice(current.stopPrice)) -> \(formattedPrice(newStop)), unrealised pnl: \(String(format: "%+.2f", pnl))
               """
         )
         // Обновляем состояние позиции
@@ -268,51 +270,50 @@ final actor PositionManager {
     private func updateTrailing(
         _ position: Position,
         price: Double,
-        trailing: Double = 50
+        trailingRatio: Double = 0.8
     ) async {
         var current = position
         
         // 1. Проверяем состояние безубытка
         let isAtBreakeven = current.side == .long ? (current.stopPrice >= current.entryPrice)
-                                                  : (current.stopPrice <= current.entryPrice)
+        : (current.stopPrice <= current.entryPrice)
+        
+        let initialStopDistance = abs(current.entryPrice - current.stopPrice)
         
         // 2. Если стоп уже в БУ, включаем короткий трейлинг 50, иначе стандартный 100
         let actualTrailing: Double = {
             switch current.additions {
-            case 0: return isAtBreakeven ? (25.0) / Double(scale.priceScale) : trailing / Double(scale.priceScale)
-            case 1: return 20.0 / Double(scale.priceScale)
-            case 2: return 15.0 / Double(scale.priceScale)
-            case 3: return 10.0 / Double(scale.priceScale)
-            default: return 5.0 / Double(scale.priceScale)
+            case 0: return isAtBreakeven ? (initialStopDistance * 0.50) : (initialStopDistance * trailingRatio)
+            case 1: return initialStopDistance * 0.40
+            case 2: return initialStopDistance * 0.30
+            case 3: return initialStopDistance * 0.20
+            default: return initialStopDistance * 0.10
             }
         }()
         
-        // 3. Чувствительность обновления экстремума (после БУ или добавлений реагируем быстрее)
         let isAggressive = isAtBreakeven || current.additions > 0
-        let currentMinMove: Double = isAggressive ? (2.0) / Double(scale.priceScale) : (10.0) / Double(scale.priceScale)
+        let currentMinMove: Double = isAggressive ? (initialStopDistance * 0.05) : (initialStopDistance * 0.20)
         
-        // Проверяем, обновила ли цена экстремум
-        let isBestPriceUpdated = current.side == .long ? (price > current.bestPrice + currentMinMove)
-                                                       : (price < current.bestPrice - currentMinMove)
+        let isBestPriceUpdated = current.side == .long
+            ? (price > current.bestPrice + currentMinMove)
+            : (price < current.bestPrice - currentMinMove)
         
         guard isBestPriceUpdated else { return }
         
         // 4. Вычисляем потенциальный новый стоп
         let calculatedStop = price - (actualTrailing * current.side.sign)
         
-        // Для лонга стоп может только расти (max), для шорта — только падать (min)
-        let newStop = current.side == .long ? max(current.stopPrice, calculatedStop)
-                                            : min(current.stopPrice, calculatedStop)
+        let newStop = current.side == .long
+            ? max(current.stopPrice, calculatedStop)
+            : min(current.stopPrice, calculatedStop)
         
-        // Если математически стоп не улучшился, выходим до обновления
         guard (current.side == .long && newStop > current.stopPrice) ||
-              (current.side == .short && newStop < current.stopPrice) else { return }
+                (current.side == .short && newStop < current.stopPrice) else { return }
         
-        // 5. Проводим расчеты и пишем лог только при реальном изменении ордера
         let (_, pnl) = await riskManager.unreleasedPnl(position, price: newStop)
         
         print("""
-                        trailing (\(actualTrailing)): stop: \(current.stopPrice) -> \(newStop), unrealised pnl: \(String(format: "%+.2f", pnl))
+                        trailing (\(formattedPrice(actualTrailing))): stop: \(formattedPrice(current.stopPrice)) -> \(formattedPrice(newStop)), unrealised pnl: \(String(format: "%+.2f", pnl))
               """
         )
         
@@ -350,14 +351,12 @@ final actor PositionManager {
         switch position.side {
         case .long:
             return position.stopPrice >= position.entryPrice &&
-                   position.bestPrice >= referencePrice + stop &&
-                   signal.score > 0.9 &&
-                   signal.confidence > 0.5
+            position.bestPrice >= referencePrice + stop &&
+            signal.score > 0.9
         case .short:
             return position.stopPrice <= position.entryPrice &&
-                   position.bestPrice <= referencePrice - stop &&
-                   signal.score < -0.9 &&
-                   signal.confidence > 0.5
+            position.bestPrice <= referencePrice - stop &&
+            signal.score < -0.9
         }
     }
     
@@ -407,13 +406,31 @@ final actor PositionManager {
         let (_, pnl) = await riskManager.unreleasedPnl(position, price: price)
         
         print("""
-                        add qty \(position.additions): \(String(format: "%.3f", newQty)) -> \(String(format: "%.3f", totalQty)), entryPrice: \(avgPrice), current pnl: \(String(format: "%+.2f", pnl))
+                        add qty \(position.additions): \(formattedQty(newQty)) -> \(formattedQty(totalQty)), entryPrice: \(formattedPrice(avgPrice)), current pnl: \(String(format: "%+.2f", pnl))
               """
         )
         return position
     }
+}
+
+extension PositionManager {
     
     private func formatted(_ value: Double) -> String {
         return String(format: "%.2f", value)
+    }
+    
+    private func formattedPrice(_ value: Double) -> String {
+        let fractionDigits = Int(log10(Double(scale.priceScale)))
+        return String(format: "%.*f", fractionDigits, value)
+    }
+    
+    private func formattedQty(_ value: Double) -> String {
+        let fractionDigits = Int(log10(Double(scale.qtyScale)))
+        return String(format: "%.*f", fractionDigits, value)
+    }
+    
+    private func formattedDate(_ timestamp: Int64) -> String {
+        let dateFromTimestamp = Date(timeIntervalSince1970: Double(timestamp) / 1000.0)
+        return Self.logDateFormatter.string(from: dateFromTimestamp)
     }
 }
