@@ -153,7 +153,7 @@ final actor Engine {
             case let .depth(update):
                 await signalEngine.update(update)
                 await orderBookSynchronizer.onWebSocketEvent(
-                    event: DepthEvent(
+                    DepthEvent(
                         isSnapshot: update.isSnapshot,
                         updateId: update.id,
                         sequence: update.sequence,

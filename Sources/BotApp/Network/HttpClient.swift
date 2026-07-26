@@ -7,7 +7,7 @@
 
 import Foundation
 
-final actor NetworkClient {
+final class NetworkClient {
     
     enum NetworkError: Error {
         case invalidResponse

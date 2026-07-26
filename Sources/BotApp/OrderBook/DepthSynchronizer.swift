@@ -32,7 +32,7 @@ final actor DepthSynchronizer {
         )
     }
     
-    func onWebSocketEvent(event: DepthEvent) async {
+    func onWebSocketEvent(_ event: DepthEvent) async {
         guard !isResyncing else { return }
         if event.isSnapshot {
             await applySnapshot(event)
@@ -43,9 +43,7 @@ final actor DepthSynchronizer {
         await applyLive(event)
     }
     
-    private func applySnapshot(
-        _ event: DepthEvent
-    ) async {
+    private func applySnapshot(_ event: DepthEvent) async {
         await orderBook.clear()
         await orderBook.applyUpdate(bids: event.bids, asks: event.asks)
         self.lastSequence = event.sequence

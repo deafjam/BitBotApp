@@ -7,7 +7,7 @@
 
 import Foundation
 
-final actor AccountBackend {
+final class AccountBackend {
     
     func fetchFeeRate(symbol: String) async throws -> FeeRate {
         let queryItems = [

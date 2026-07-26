@@ -22,7 +22,7 @@ nonisolated struct CreateOrder: Encodable {
     let reduceOnly: Bool?
 }
 
-final actor OrderBackend {
+final class OrderBackend {
     
     func create(order: CreateOrder) async throws {
         let encoder = JSONEncoder()

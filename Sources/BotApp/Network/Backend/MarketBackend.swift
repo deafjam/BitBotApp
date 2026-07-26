@@ -7,7 +7,7 @@
 
 import Foundation
 
-final actor MarketBackend {
+final class MarketBackend {
     
     func fetchInstrumentsInfo(_ symbol: String) async throws -> InstrumentsInfo {
         let request = try await RequestBuilder()
