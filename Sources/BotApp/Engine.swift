@@ -25,11 +25,12 @@ final actor Engine {
     
     init(
         symbol: String,
+        symbolLastPrice: Int64,
         scale: Scale
     ) async throws {
         self.symbol = symbol
         self.scale = scale
-        self.orderBookSynchronizer = DepthSynchronizer()
+        self.orderBookSynchronizer = DepthSynchronizer(symbolLastPrice: symbolLastPrice)
         self.signalEngine = SignalEngine(
             orderBook: orderBookSynchronizer.orderBook,
             deltaTrades: DeltaTrades(),

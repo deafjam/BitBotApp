@@ -6,19 +6,36 @@ struct BotApp {
     
     private enum `Error`: Swift.Error {
         case noScale
+        case noBestTicker
     }
     
-    static let symbol = "WLDUSDT" //BTCUSDT
+    static let symbols = [/*"BTCUSDT", */"WLDUSDT", "FETUSDT"]
     static var engine: Engine?
     
     static func main() async throws {
         do {
-            let scale = try await getScale(Self.symbol)
-            Self.engine = try await Engine(symbol: Self.symbol, scale: scale)
+            let ticker = try await getBestTicker()
+            let scale = try await getScale(ticker.symbol)
+            let symbolLastPrice = scale.scalePrice(ticker.lastPrice)
+            Self.engine = try await Engine(symbol: ticker.symbol, symbolLastPrice: symbolLastPrice, scale: scale)
             try await engine?.start()
         } catch {
             print(">: error: \(error)")
         }
+    }
+    
+    private static func getBestTicker() async throws -> Tickers.Result.Ticker {
+        guard
+            let bestTicker = try await TickersBackend().fetchTickersInfo()
+            .result
+            .list
+            .filter({ symbols.contains($0.symbol) })
+            .max(by: { $0.turnover24hValue < $1.turnover24hValue })
+        else {
+            throw Error.noBestTicker
+        }
+        
+        return bestTicker
     }
     
     private static func getScale(_ symbol: String) async throws -> Scale {
@@ -39,7 +56,6 @@ struct BotApp {
                 let fractional = string[string.index(after: dotIndex)...]
                 var zeros = 0
                 for ch in fractional {
-                    
                     if ch == "0" {
                         zeros += 1
                     } else {

@@ -24,9 +24,9 @@ final actor DepthSynchronizer {
     public let orderBook: OrderBook
     private var isResyncing = false
     
-    init() {
+    init(symbolLastPrice: Int64) {
         self.orderBook = OrderBook(
-            basePrice: 600000,
+            basePrice: symbolLastPrice,
             tickSize: 1,
             depth: 100000
         )
