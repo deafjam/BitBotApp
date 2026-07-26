@@ -238,10 +238,10 @@ final actor PositionManager {
         minMove: Double = 10
     ) async {
         var current = position
-        
+        let moveDelta = minMove / Double(scale.priceScale)
         // Проверка 1: Стоп уже находится в безубытке (или лучше)
-        if (current.side == .long && current.stopPrice >= current.entryPrice + minMove / Double(scale.priceScale)) ||
-           (current.side == .short && current.stopPrice <= current.entryPrice - minMove / Double(scale.priceScale)) {
+        if (current.side == .long && current.stopPrice >= current.entryPrice + moveDelta) ||
+           (current.side == .short && current.stopPrice <= current.entryPrice - moveDelta) {
             return
         }
         
@@ -252,13 +252,11 @@ final actor PositionManager {
 //        else {
 //            return
 //        }
-        
-        // Вычисляем новый уровень стопа с учетом знака направления
-        let newStop = current.entryPrice + (minMove * current.side.sign)
+        let newStop = current.entryPrice + (moveDelta * current.side.sign)
         let (diff, pnl) = await riskManager.unreleasedPnl(position, price: newStop)
         
         print("""
-                        breakeven (\(formatted(diff))): stop: \(formatted(current.stopPrice)) -> \(formatted(newStop)), unrealised pnl: \(String(format: "%+.2f", pnl))
+                        breakeven (\(formatted(diff))): stop: \(current.stopPrice) -> \(newStop), unrealised pnl: \(String(format: "%+.2f", pnl))
               """
         )
         // Обновляем состояние позиции
@@ -314,7 +312,7 @@ final actor PositionManager {
         let (_, pnl) = await riskManager.unreleasedPnl(position, price: newStop)
         
         print("""
-                        trailing (\(actualTrailing)): stop: \(formatted(current.stopPrice)) -> \(formatted(newStop)), unrealised pnl: \(String(format: "%+.2f", pnl))
+                        trailing (\(actualTrailing)): stop: \(current.stopPrice) -> \(newStop), unrealised pnl: \(String(format: "%+.2f", pnl))
               """
         )
         

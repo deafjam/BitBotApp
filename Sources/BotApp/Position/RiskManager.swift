@@ -109,7 +109,7 @@ final actor RiskManager {
         
         let grossPnl = diff * position.qty
         let openFee = position.entryPrice * position.qty * fee
-        let closeFee = position.stopPrice * position.qty * fee
+        let closeFee = price * position.qty * fee
         let netPnl = grossPnl - openFee - closeFee
 
         return (diff, netPnl)
