@@ -131,7 +131,7 @@ final actor PositionManager {
             self.position?.stopPrice = stop
             
             print("""
-                    >: open \(position.side): price: \(formatted(position.entryPrice)), stop: \(formatted(stop)), qty: \(formatted(position.qty))
+                    >: open \(position.side): price: \(position.entryPrice), stop: \(formatted(stop)), qty: \(formatted(position.qty))
                   """
             )
         } else {
@@ -188,7 +188,7 @@ final actor PositionManager {
         let balance = await riskManager.accountBalance
         print(
           """
-                    close by \(closeType.rawValue), at price \(formatted(currentPrice)), diff: \(formatted(diff)),
+                    close by \(closeType.rawValue), at price \(currentPrice), diff: \(formatted(diff)),
                           balance: \(pnl > 0 ? "🟢" : "🔴"), \(formatted(balance)), pnl: \(String(format: "%+.2f", pnl)), date: \(Date(timeIntervalSince1970: Double(timestamp) / 1000.0))
           
           """
@@ -407,21 +407,11 @@ final actor PositionManager {
         let (_, pnl) = await riskManager.unreleasedPnl(position, price: price)
         
         print("""
-                        add qty \(position.additions): \(String(format: "%.3f", newQty)) -> \(String(format: "%.3f", totalQty)), entryPrice: \(formatted(avgPrice)), current pnl: \(String(format: "%+.2f", pnl))
+                        add qty \(position.additions): \(String(format: "%.3f", newQty)) -> \(String(format: "%.3f", totalQty)), entryPrice: \(avgPrice), current pnl: \(String(format: "%+.2f", pnl))
               """
         )
         return position
     }
-    
-//    private func calculatePnl(_ position: Position, price: Double) -> (Double, Double) {
-//        let diff = position.side == .long
-//                ? price - position.entryPrice
-//                : position.entryPrice - price
-//
-//        let pnl = (diff * position.qty) - 3.1
-//
-//        return (diff, pnl)
-//    }
     
     private func formatted(_ value: Double) -> String {
         return String(format: "%.2f", value)
