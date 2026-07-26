@@ -1,0 +1,62 @@
+// The Swift Programming Language
+// https://docs.swift.org/swift-book
+
+@main
+struct BotApp {
+    
+    private enum `Error`: Swift.Error {
+        case noScale
+    }
+    
+    static let symbol = "WLDUSDT" //BTCUSDT
+    static var engine: Engine?
+    
+    static func main() async throws {
+        do {
+            let scale = try await getScale(Self.symbol)
+            Self.engine = try await Engine(symbol: Self.symbol, scale: scale)
+            try await engine?.start()
+        } catch {
+            print(">: error: \(error)")
+        }
+    }
+    
+    private static func getScale(_ symbol: String) async throws -> Scale {
+        let market = MarketBackend()
+        let exchangeInfo = try await market.fetchInstrumentsInfo(symbol)
+        let symbol = exchangeInfo.result.list.first(where: { $0.symbol == symbol })
+        
+        return try {
+            guard
+                let priceInfo = symbol?.priceFilter.tickSize,
+                let lotInfo = symbol?.lotSizeFilter.qtyStep
+            else {
+                throw Error.noScale
+            }
+            
+            func scale(from string: String) -> Int {
+                guard let dotIndex = string.firstIndex(of: ".") else { return .zero }
+                let fractional = string[string.index(after: dotIndex)...]
+                var zeros = 0
+                for ch in fractional {
+                    
+                    if ch == "0" {
+                        zeros += 1
+                    } else {
+                        break
+                    }
+                }
+                var scale: Int = 1
+                for _ in 0...zeros {
+                    scale *= 10
+                }
+                return scale
+            }
+            
+            return Scale(
+                priceScale: scale(from: priceInfo),
+                qtyScale: scale(from: lotInfo)
+            )
+        }()
+    }
+}
