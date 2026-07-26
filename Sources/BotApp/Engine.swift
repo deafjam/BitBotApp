@@ -15,12 +15,12 @@ final actor Engine {
     
     private var streams: [SocketStream] = []
     private let symbol: String
-    public let scale: Scale
+    private let scale: Scale
     private let stringParser: ByBitStringParser?
     private let orderBookSynchronizer: DepthSynchronizer
-    public let signalEngine: SignalEngine
-    public let tradeBuffer = TradeBuffer()
-    public let positionManager: PositionManager?
+    private let signalEngine: SignalEngine
+    private let tradeBuffer = TradeBuffer()
+    private let positionManager: PositionManager?
     
     init(
         symbol: String,

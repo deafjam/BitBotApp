@@ -85,44 +85,6 @@ final actor OrderBook {
 
 extension OrderBook {
     
-    // Метод собирает массив заполненных уровней от лучшей цены вглубь стакана
-    // maxVisibleLevels ограничит размер массива для UI (например, топ-30 уровней)
-    func fetchVisibleLevels(of ladder: LadderSide, maxVisibleLevels: Int) -> [(price: Int64, qty: Int64)] {
-        guard ladder.bestIndex >= 0 else { return [] }
-        
-        var result: [(price: Int64, qty: Int64)] = []
-        result.reserveCapacity(maxVisibleLevels)
-        
-        var currentIndex = ladder.bestIndex
-        
-        // Для Bids (покупки) идем от лучшей (высшей) цены вниз (уменьшаем индекс)
-        // Для Asks (продажи) идем от лучшей (низшей) цены вверх (увеличиваем индекс)
-        let step: Int64 = ladder.direction == .bid ? -1 : 1
-        
-        while currentIndex >= 0 && currentIndex < ladder.depth && result.count < maxVisibleLevels {
-            let level = ladder.levels[Int(currentIndex)]
-            
-            // Если на уровне есть объем, добавляем его
-            if level.qty > 0 {
-                let price = ladder.basePrice + currentIndex * ladder.tickSize
-                result.append((price: price, qty: level.qty))
-            }
-            
-            currentIndex += step
-        }
-        
-        return result
-    }
-    
-    func fetchSnapshot(depthLimit: Int) async -> (bids: [(price: Int64, qty: Int64)], asks: [(price: Int64, qty: Int64)]) {
-        async let visibleBids = fetchVisibleLevels(of: bids, maxVisibleLevels: depthLimit)
-        async let visibleAsks = fetchVisibleLevels(of: asks, maxVisibleLevels: depthLimit)
-        return await (bids: visibleBids, asks: visibleAsks)
-    }
-}
-
-extension OrderBook {
-    
     func imbalance(levels: Int = 10) async -> Double {
         let bestBid = bids.bestIndex
         let bestAsk = asks.bestIndex
