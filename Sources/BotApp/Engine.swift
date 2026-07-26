@@ -21,6 +21,7 @@ final actor Engine {
     private let signalEngine: SignalEngine
     private let tradeBuffer = TradeBuffer()
     private let positionManager: PositionManager?
+    private var lastEventTimestamps: Date?
     
     init(
         symbol: String,
@@ -98,41 +99,83 @@ final actor Engine {
     }
     
     private func listen(_ socketStream: SocketStream) async throws {
-        for try await message in socketStream {
-            switch message {
-            case .string(let text):
+        startTimeoutChecker(timeoutInterval: 3.0)
+        do {
+            for try await message in socketStream {
+                lastEventTimestamps = Date()
+                try await handleIncomingMessage(message)
+            }
+        } catch {
+            print(">: Ошибка стрима: \(error)")
+            await handleStreamFailure()
+        }
+    }
+    
+    private func startTimeoutChecker(timeoutInterval: TimeInterval) {
+        lastEventTimestamps = Date()
+        
+        Task { [weak self] in
+            while true {
+                try? await Task.sleep(nanoseconds: UInt64(timeoutInterval * 1_000_000_000))
+                guard let self = self else { break }
+                let lastEvent = await self.getLastEventTimestamp()
+                let timeSinceLastEvent = Date().timeIntervalSince(lastEvent)
+                
+                if timeSinceLastEvent >= timeoutInterval {
+                    print(">: ⚠️ ВНИМАНИЕ! Сокет не шлет события уже \(String(format: "%.2f", timeSinceLastEvent)) сек. Перезапуск...")
+                    await handleStreamFailure()
+                    break
+                }
+            }
+        }
+    }
+    
+    private func getLastEventTimestamp() -> Date {
+        return lastEventTimestamps ?? Date()
+    }
+    
+    private func handleStreamFailure() async {
+        print(">: Инициирован аварийный перезапуск сети...")
+        await disconnect()
+        await orderBookSynchronizer.orderBook.clear()
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        try? await start()
+    }
+    
+    private func handleIncomingMessage(_ message: URLSessionWebSocketTask.Message) async throws {
+        switch message {
+        case .string(let text):
 //                if !text.contains("orderbook") && !text.contains("publicTrade") {
 //                    print(">: text: \(text)")
 //                }
-                guard let updateEvent = stringParser?.parseEvent(from: text) else { continue }
-                switch updateEvent {
-                case let .depth(update):
-                    await signalEngine.update(update)
-                    await orderBookSynchronizer.onWebSocketEvent(
-                        event: DepthEvent(
-                            isSnapshot: update.isSnapshot,
-                            updateId: update.id,
-                            sequence: update.sequence,
-                            bids: update.bids,
-                            asks: update.asks
-                        )
+            guard let updateEvent = stringParser?.parseEvent(from: text) else { return }
+            switch updateEvent {
+            case let .depth(update):
+                await signalEngine.update(update)
+                await orderBookSynchronizer.onWebSocketEvent(
+                    event: DepthEvent(
+                        isSnapshot: update.isSnapshot,
+                        updateId: update.id,
+                        sequence: update.sequence,
+                        bids: update.bids,
+                        asks: update.asks
                     )
-                    await getSignal(update)
-                case let .trade(update):
-                    await tradeBuffer.append(update)
-                    await signalEngine.update(update)
-                case let .execution(update):
-                    print(">: execution: \(update)")
-                case let .position(update):
-                    print(">: position: \(update)")
-                    await self.positionManager?.update(update)
-                }
-                
-            case .data(let data):
-                print("Получены бинарные данные: \(data.count) байт")
-            @unknown default:
-                break
+                )
+                await getSignal(update)
+            case let .trade(update):
+                await tradeBuffer.append(update)
+                await signalEngine.update(update)
+            case let .execution(update):
+                print(">: execution: \(update)")
+            case let .position(update):
+                print(">: position: \(update)")
+                await self.positionManager?.update(update)
             }
+            
+        case .data(let data):
+            print("Получены бинарные данные: \(data.count) байт")
+        @unknown default:
+            break
         }
     }
 }

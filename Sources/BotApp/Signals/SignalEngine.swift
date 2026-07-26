@@ -112,7 +112,7 @@ final actor SignalEngine {
         
         return SignalResult(
             score: score,
-            confidence: abs(score),
+            confidence: abs(tanh(score)),
             details: SignalDetails(
                 ofi1: ofi1,
                 ofi3: ofi3,

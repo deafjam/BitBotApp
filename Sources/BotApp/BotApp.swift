@@ -28,8 +28,8 @@ struct BotApp {
         
         return try {
             guard
-                let priceInfo = symbol?.priceFilter.tickSize,
-                let lotInfo = symbol?.lotSizeFilter.qtyStep
+                let tickSize = symbol?.priceFilter.tickSize,
+                let qtyStep = symbol?.lotSizeFilter.qtyStep
             else {
                 throw Error.noScale
             }
@@ -54,8 +54,8 @@ struct BotApp {
             }
             
             return Scale(
-                priceScale: scale(from: priceInfo),
-                qtyScale: scale(from: lotInfo)
+                priceScale: scale(from: tickSize),
+                qtyScale: scale(from: qtyStep)
             )
         }()
     }

@@ -211,7 +211,7 @@ final actor PositionManager {
         let stop = side == .long ? price - stop : price + stop
         let qty = await riskManager.positionSize(entry: price, stop: stop)
         let position = Position(
-            symbol: "",
+            symbol: symbol,
             side: side,
             firstEntryPrice: price,
             entryPrice: price,
