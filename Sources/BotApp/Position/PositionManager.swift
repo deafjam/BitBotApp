@@ -27,14 +27,19 @@ final actor PositionManager {
     private let riskManager: RiskManager
     private let scale: Scale
     private let symbol: String
-    private let stop: Double = 50
+    private let stop: Double
     private let order = OrderBackend()
     private var isProcessing = false
     private var lastTradeTimeStamp: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
     
-    init(symbol: String, scale: Scale) async throws {
+    init(
+        symbol: String,
+        stop: Double = 50,
+        scale: Scale
+    ) async throws {
         self.symbol = symbol
         self.riskManager = try await RiskManager(symbol: symbol)
+        self.stop = stop / Double(scale.priceScale)
         self.scale = scale
     }
     
@@ -106,12 +111,12 @@ final actor PositionManager {
 //            }
             return .hold
         } else {
-            if signal.score > 0.8 && signal.confidence > 0.8 && bestAsk > .zero {
+            if signal.score > 0.8 /*&& signal.confidence > 0.5*/ && bestAsk > .zero {
                 await open(side: .long, price: bestAsk, timestamp: timestamp)
                 return .openLong
             }
             
-            if signal.score < -0.8 && signal.confidence > 0.8 && bestBid > .zero {
+            if signal.score < -0.8 /*&& signal.confidence > 0.5*/ && bestBid > .zero {
                 await open(side: .short, price: bestBid, timestamp: timestamp)
                 return .openShort
             }
@@ -121,7 +126,7 @@ final actor PositionManager {
     
     func update(_ position: Position) async {
         if position.qty > 0 {
-            let stop = position.side == .long ? position.entryPrice - stop : position.entryPrice + stop
+            let stop = position.side == .long ? position.entryPrice - self.stop : position.entryPrice + self.stop
             self.position = position
             self.position?.stopPrice = stop
             
@@ -208,7 +213,7 @@ final actor PositionManager {
 //            print(">: \(error)")
 //        }
       
-        let stop = side == .long ? price - stop : price + stop
+        let stop = side == .long ? price - self.stop : price + self.stop
         let qty = await riskManager.positionSize(entry: price, stop: stop)
         let position = Position(
             symbol: symbol,
@@ -221,18 +226,22 @@ final actor PositionManager {
         )
         let (_, pnl) = await riskManager.unreleasedPnl(position, price: price)
         print("""
-                >: open \(side): price: \(formatted(price)), stop: \(formatted(stop)), qty: \(qty), unreleasedPnl: \(String(format: "%+.2f", pnl)), date: \(Date(timeIntervalSince1970: Double(timestamp) / 1000.0))
+                >: open \(side): price: \(price), stop: \(stop), qty: \(qty), unreleasedPnl: \(String(format: "%+.2f", pnl)), date: \(Date(timeIntervalSince1970: Double(timestamp) / 1000.0))
               """
         )
         self.position = position
     }
     
-    private func updateStopToBreakeven(_ position: Position, price: Double, minMove: Double = 10) async {
+    private func updateStopToBreakeven(
+        _ position: Position,
+        price: Double,
+        minMove: Double = 10
+    ) async {
         var current = position
         
         // Проверка 1: Стоп уже находится в безубытке (или лучше)
-        if (current.side == .long && current.stopPrice >= current.entryPrice + minMove) ||
-           (current.side == .short && current.stopPrice <= current.entryPrice - minMove) {
+        if (current.side == .long && current.stopPrice >= current.entryPrice + minMove / Double(scale.priceScale)) ||
+           (current.side == .short && current.stopPrice <= current.entryPrice - minMove / Double(scale.priceScale)) {
             return
         }
         
@@ -258,7 +267,11 @@ final actor PositionManager {
         self.position = current
     }
     
-    private func updateTrailing(_ position: Position, price: Double, trailing: Double = 50) async {
+    private func updateTrailing(
+        _ position: Position,
+        price: Double,
+        trailing: Double = 50
+    ) async {
         var current = position
         
         // 1. Проверяем состояние безубытка
@@ -268,17 +281,17 @@ final actor PositionManager {
         // 2. Если стоп уже в БУ, включаем короткий трейлинг 50, иначе стандартный 100
         let actualTrailing: Double = {
             switch current.additions {
-            case 0: return isAtBreakeven ? 25.0 : trailing
-            case 1: return 20.0
-            case 2: return 15.0
-            case 3: return 10.0
-            default: return 5.0
+            case 0: return isAtBreakeven ? (25.0) / Double(scale.priceScale) : trailing / Double(scale.priceScale)
+            case 1: return 20.0 / Double(scale.priceScale)
+            case 2: return 15.0 / Double(scale.priceScale)
+            case 3: return 10.0 / Double(scale.priceScale)
+            default: return 5.0 / Double(scale.priceScale)
             }
         }()
         
         // 3. Чувствительность обновления экстремума (после БУ или добавлений реагируем быстрее)
         let isAggressive = isAtBreakeven || current.additions > 0
-        let currentMinMove: Double = isAggressive ? 2.0 : 10.0
+        let currentMinMove: Double = isAggressive ? (2.0) / Double(scale.priceScale) : (10.0) / Double(scale.priceScale)
         
         // Проверяем, обновила ли цена экстремум
         let isBestPriceUpdated = current.side == .long ? (price > current.bestPrice + currentMinMove)
@@ -341,12 +354,12 @@ final actor PositionManager {
             return position.stopPrice >= position.entryPrice &&
                    position.bestPrice >= referencePrice + stop &&
                    signal.score > 0.9 &&
-                   signal.confidence > 0.9
+                   signal.confidence > 0.5
         case .short:
             return position.stopPrice <= position.entryPrice &&
                    position.bestPrice <= referencePrice - stop &&
                    signal.score < -0.9 &&
-                   signal.confidence > 0.9
+                   signal.confidence > 0.5
         }
     }
     

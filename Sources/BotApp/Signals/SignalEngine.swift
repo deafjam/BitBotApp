@@ -108,11 +108,12 @@ final actor SignalEngine {
             break
         }
         
+        let confidence = abs(tanh(score))
         score = max(-1, min(score, 1))
         
         return SignalResult(
             score: score,
-            confidence: abs(tanh(score)),
+            confidence: confidence,
             details: SignalDetails(
                 ofi1: ofi1,
                 ofi3: ofi3,
