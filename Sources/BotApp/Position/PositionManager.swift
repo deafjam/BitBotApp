@@ -15,6 +15,13 @@ enum TradeAction: Sendable {
     case close
     case reverseToLong
     case reverseToShort
+    
+    var isOrderRelated: Bool {
+        switch self {
+        case .hold: return false
+        default: return true
+        }
+    }
 }
 
 actor PositionManager {
@@ -129,11 +136,12 @@ actor PositionManager {
             let decision = await rule.evaluate(context: context)
             
             if case .action(let action, let execution) = decision {
+                if action.isOrderRelated {
+                    self.isProcessing = true
+                }
                 await execution()
                 finalAction = action
                 
-                // Если это было терминальное действие (например, переворот или открытие),
-                // прерываем цикл, чтобы не выполнять противоречащие правила.
                 if action != .hold {
                     break
                 }
