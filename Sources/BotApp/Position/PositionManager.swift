@@ -17,13 +17,13 @@ enum TradeAction: Sendable {
     case reverseToShort
 }
 
-final actor PositionManager {
+actor PositionManager {
     
     enum CloseType: String {
         case stop, take, reverse
     }
     
-    private(set) var position: Position?
+    private var position: Position?
     private let riskManager: RiskManager
     private let scale: Scale
     private let symbol: String
@@ -31,6 +31,7 @@ final actor PositionManager {
     private let order = OrderBackend()
     private var isProcessing = false
     private var lastTradeTimeStamp: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+    private var pipeline: [TradeStrategyRule] = []
     
     private static let logDateFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -40,13 +41,56 @@ final actor PositionManager {
     
     init(
         symbol: String,
-        stop: Double = 50,
+        stop: Double = 10,
         scale: Scale
     ) async throws {
         self.symbol = symbol
         self.riskManager = try await RiskManager(symbol: symbol)
         self.stop = stop / Double(scale.priceScale)
         self.scale = scale
+        setupPipeline()
+    }
+    
+    func setupPipeline() {
+        self.pipeline = [
+            HardStopRule(
+                closeBlock: { [weak self] in await self?.close($0, closeType: .stop, currentPrice: $1, timestamp: $2) }
+            ),
+            BreakevenRule(
+                riskManager: self.riskManager,
+                updateBlock: { [weak self] in await self?.updateStopToBreakeven($0, price: $1) }
+            ),
+            TrailingStopRule(
+                riskManager: self.riskManager,
+                updateTrailingBlock: { [weak self] position, oldStop, newStop, pts in
+                    guard let self else { return }
+                    await updatePositionState(position)
+                    let (_, pnl) = await riskManager.unreleasedPnl(position, price: newStop)
+                    
+                    print("""
+                                    trailing (\(await formattedPrice(pts))): stop: \(await formattedPrice(oldStop)) -> \(await formattedPrice(newStop)), unrealised pnl: \(String(format: "%+.2f", pnl))
+                          """
+                    )
+                }
+            ),
+            AddVolumeRule(
+                stop: self.stop,
+                addVolumeBlock: { [weak self] in await self?.addVolume($0, price: $1, timestamp: $2) ?? $0 },
+                positionUpdater: { [weak self] position in await self?.updatePositionState(position) }
+            ),
+            ReversePositionRule(
+                riskManager: self.riskManager,
+                closeBlock: { [weak self] in await self?.close($0, closeType: .reverse, currentPrice: $1, timestamp: $2) },
+                openBlock: { [weak self] in await self?.open(side: $0, price: $1, timestamp: $2) }
+            ),
+            InitialEntryRule(
+                openBlock: { [weak self] in await self?.open(side: $0, price: $1, timestamp: $2) }
+            )
+        ]
+    }
+    
+    private func updatePositionState(_ updatedPosition: Position) {
+        self.position = updatedPosition
     }
     
     func update(
@@ -55,126 +99,73 @@ final actor PositionManager {
         bestBid: Int64?,
         bestAsk: Int64?
     ) async -> TradeAction {
-        guard
-            !isProcessing,
-            timestamp - lastTradeTimeStamp > 3_000
-        else {
-            return .hold
-        }
-        
         let bestBid = Double(bestBid ?? 0) / Double(scale.priceScale)
         let bestAsk = Double(bestAsk ?? 0) / Double(scale.priceScale)
-        if let position {
-            let currentPrice: Double = {
-                switch position.side {
-                case .long: return bestBid
-                case .short: return bestAsk
-                }
-            }()
-            
-            guard currentPrice > .zero else { return .hold }
-            if shouldStop(position, price: currentPrice) {
-                await close(position, closeType: .stop, currentPrice: currentPrice, timestamp: timestamp)
+        guard bestBid > 0, bestAsk > 0 else { return .hold }
+        
+        let context = MarketContext(
+            signal: signal,
+            timestamp: timestamp,
+            bid: bestBid,
+            ask: bestAsk,
+            position: self.position,
+            lastTradeTimeStamp: self.lastTradeTimeStamp
+        )
+        
+        if let hardStop = pipeline.first(where: { $0 is HardStopRule }) {
+            let decision = await hardStop.evaluate(context: context)
+            if case .action(let action, let execution) = decision {
+                await execution()
                 lastTradeTimeStamp = timestamp
-                return .close
-            }
-            if shouldMomentumDown(signal.details, position: position, price: currentPrice),
-               await currentPnlPercentage(position, price: currentPrice) >= 0.006 {
-                await updateStopToBreakeven(position, price: currentPrice)
-                return .hold
-//                await close(position, takeStop: .takeProfit, currentPrice: currentPrice)
-//                return .close
-            }
-            await updateTrailing(position, price: currentPrice)
-            if canAdd(position, signal: signal, timestamp: timestamp) {
-                let updatedPosition = await addVolume(position, price: currentPrice, timestamp: timestamp)
-                self.position = updatedPosition
-            }
-            
-//            switch position.side {
-//            case .long:
-//                let (_, pnl) = await riskManager.unreleasedPnl(position, price: currentPrice)
-//                if signal.score < -0.8 && signal.confidence > 0.8, pnl > 0 {
-//                    print("""
-//                                    reverseToShort
-//                          """
-//                    )
-//                    await close(position, closeType: .reverse, currentPrice: currentPrice, timestamp: timestamp)
-//                    await open(side: .short, price: bestAsk, timestamp: timestamp)
-//                    return .reverseToShort
-//                }
-//            case .short:
-//                let (_, pnl) = await riskManager.unreleasedPnl(position, price: currentPrice)
-//                if signal.score > 0.8 && signal.confidence > 0.8, pnl > 0 {
-//                    print("""
-//                                    reverseToLong
-//                          """
-//                    )
-//                    await close(position, closeType: .reverse, currentPrice: currentPrice, timestamp: timestamp)
-//                    await open(side: .long, price: bestAsk, timestamp: timestamp)
-//                    return .reverseToLong
-//                }
-//            }
-            return .hold
-        } else {
-            if signal.score > 0.8 && bestAsk > .zero {
-                await open(side: .long, price: bestAsk, timestamp: timestamp)
-                return .openLong
-            }
-            
-            if signal.score < -0.8 && bestBid > .zero {
-                await open(side: .short, price: bestBid, timestamp: timestamp)
-                return .openShort
+                return action
             }
         }
-        return .hold
+        
+        guard !isProcessing else { return .hold }
+
+        var finalAction: TradeAction = .hold
+        
+        for rule in pipeline where !(rule is HardStopRule) {
+            let decision = await rule.evaluate(context: context)
+            
+            if case .action(let action, let execution) = decision {
+                await execution()
+                finalAction = action
+                
+                // Если это было терминальное действие (например, переворот или открытие),
+                // прерываем цикл, чтобы не выполнять противоречащие правила.
+                if action != .hold {
+                    break
+                }
+            }
+        }
+        
+        return finalAction
     }
     
     func update(_ position: Position) async {
-        if position.qty > 0 {
-            let stop = position.side == .long ? position.entryPrice - self.stop : position.entryPrice + self.stop
-            self.position = position
-            self.position?.stopPrice = stop
-            
-            print("""
-                    >: open \(position.side): price: \(formattedPrice(position.entryPrice)), stop: \(formattedPrice(stop)), qty: \(formattedQty(position.qty))
-                  """
-            )
-        } else {
-            await riskManager.apply(pnl: position.unrealisedPnl)
-            let balance = await riskManager.accountBalance
-            print("""
-                            close balance: \(formatted(balance)), pnl: \(String(format: "%+.2f", position.unrealisedPnl))
-                  
-                  """
-            )
-            self.position = nil
-        }
-        isProcessing = false
+//        if position.qty > 0 {
+//            let stop = position.side == .long ? position.entryPrice - self.stop : position.entryPrice + self.stop
+//            self.position = position
+//            self.position?.stopPrice = stop
+//            
+//            print("""
+//                    >: open \(position.side): price: \(formattedPrice(position.entryPrice)), stop: \(formattedPrice(stop)), qty: \(formattedQty(position.qty))
+//                  """
+//            )
+//        } else {
+//            await riskManager.apply(pnl: position.unrealisedPnl)
+//            let balance = await riskManager.accountBalance
+//            print("""
+//                            close balance: \(formatted(balance)), pnl: \(String(format: "%+.2f", position.unrealisedPnl))
+//                  
+//                  """
+//            )
+//            self.position = nil
+//        }
+//        isProcessing = false
     }
-    
-    private func shouldMomentumDown(_ details: SignalDetails, position: Position, price: Double) -> Bool {
-        let ofi = abs(Double(details.ofi1))
-        let delta = abs(Double(details.delta1))
-        let acceleration = (details.ofiAcceleration + details.deltaAcceleration) * 0.05
-        let confirmation = details.ofiConfirmation * details.deltaConfirmation
-        let imbalance = abs(Double(details.imbalance))
-        
-        let momentum = ofi * 0.35 + delta * 0.35 + acceleration * 0.15 + confirmation * 0.10 + imbalance * 0.05
-        let fading = details.ofi1 < details.ofi3 * 0.5
-        let volumeDrying = details.delta1 < details.delta3 * 0.5
-        
-        return fading &&
-               volumeDrying &&
-               momentum < 0.15
-    }
-    
-    private func currentPnlPercentage(_ position: Position, price: Double) async -> Double {
-        let balance = await riskManager.accountBalance
-        let (_, pnl) = await riskManager.unreleasedPnl(position, price: price)
-        return pnl / balance
-    }
-    
+
     private func close(_ position: Position, closeType: CloseType, currentPrice: Double, timestamp: Int64) async {
 //        do {
 //            try await order.create(
@@ -265,99 +256,6 @@ final actor PositionManager {
         current.bestPrice = price
         current.stopPrice = newStop
         self.position = current
-    }
-    
-    private func updateTrailing(
-        _ position: Position,
-        price: Double,
-        trailingRatio: Double = 0.8
-    ) async {
-        var current = position
-        
-        // 1. Проверяем состояние безубытка
-        let isAtBreakeven = current.side == .long ? (current.stopPrice >= current.entryPrice)
-        : (current.stopPrice <= current.entryPrice)
-        
-        let initialStopDistance = abs(current.entryPrice - current.stopPrice)
-        
-        // 2. Если стоп уже в БУ, включаем короткий трейлинг 50, иначе стандартный 100
-        let actualTrailing: Double = {
-            switch current.additions {
-            case 0: return isAtBreakeven ? (initialStopDistance * 0.50) : (initialStopDistance * trailingRatio)
-            case 1: return initialStopDistance * 0.40
-            case 2: return initialStopDistance * 0.30
-            case 3: return initialStopDistance * 0.20
-            default: return initialStopDistance * 0.10
-            }
-        }()
-        
-        let isAggressive = isAtBreakeven || current.additions > 0
-        let currentMinMove: Double = isAggressive ? (initialStopDistance * 0.05) : (initialStopDistance * 0.20)
-        
-        let isBestPriceUpdated = current.side == .long
-            ? (price > current.bestPrice + currentMinMove)
-            : (price < current.bestPrice - currentMinMove)
-        
-        guard isBestPriceUpdated else { return }
-        
-        // 4. Вычисляем потенциальный новый стоп
-        let calculatedStop = price - (actualTrailing * current.side.sign)
-        
-        let newStop = current.side == .long
-            ? max(current.stopPrice, calculatedStop)
-            : min(current.stopPrice, calculatedStop)
-        
-        guard (current.side == .long && newStop > current.stopPrice) ||
-                (current.side == .short && newStop < current.stopPrice) else { return }
-        
-        let (_, pnl) = await riskManager.unreleasedPnl(position, price: newStop)
-        
-        print("""
-                        trailing (\(formattedPrice(actualTrailing))): stop: \(formattedPrice(current.stopPrice)) -> \(formattedPrice(newStop)), unrealised pnl: \(String(format: "%+.2f", pnl))
-              """
-        )
-        
-        current.bestPrice = price
-        current.stopPrice = newStop
-        self.position = current
-    }
-    
-    private func shouldStop(_ position: Position, price: Double) -> Bool {
-        switch position.side {
-        case .long: return price <= position.stopPrice
-        case .short: return price >= position.stopPrice
-        }
-    }
-    
-    /// Метод проверяет:
-    /// - что было менее трех добавлений объема на позицию,
-    /// - что прошло менее трех секунд с момента последнего добавления объема
-    /// - что есть сигнал в направлении открытой позиции
-    ///
-    private func canAdd(
-        _ position: Position,
-        signal: SignalResult,
-        timestamp: Int64
-    ) -> Bool {
-        guard
-            position.additions < 3,
-            timestamp - position.lastAdditionAt > 5_000
-        else {
-            return false
-        }
-        
-        let referencePrice = position.lastAdditionPrice ?? position.firstEntryPrice
-        
-        switch position.side {
-        case .long:
-            return position.stopPrice >= position.entryPrice &&
-            position.bestPrice >= referencePrice + stop &&
-            signal.score > 0.9
-        case .short:
-            return position.stopPrice <= position.entryPrice &&
-            position.bestPrice <= referencePrice - stop &&
-            signal.score < -0.9
-        }
     }
     
     /// Метод добавляет:

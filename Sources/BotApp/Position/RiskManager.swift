@@ -19,7 +19,7 @@ final actor RiskManager {
     }
     
     private(set) var accountBalance: Double
-    private let riskPercent: Double = 0.03 // 0.03 - 3%
+    private let riskPercent: Double = 0.01 // 0.03 - 3%
     private let symbol: String
     private let leverage: Double = 10
     private let safetyFactor = 0.97
@@ -28,7 +28,7 @@ final actor RiskManager {
     
     init(
         symbol: String,
-        accountBalance: Double = 292,
+        accountBalance: Double = 303.27,
         feeType: FeeType = .maker
     ) async throws {
         self.symbol = symbol

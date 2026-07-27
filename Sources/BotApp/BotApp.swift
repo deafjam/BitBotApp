@@ -9,7 +9,7 @@ struct BotApp {
         case noBestTicker
     }
     
-    static let symbols = [/*"BTCUSDT", */"FETUSDT", "RENDERUSDT", "WLDUSDT", "NEARUSDT", "ARKMUSDT"]
+    static let symbols = ["BTCUSDT", "FETUSDT", "RENDERUSDT", "WLDUSDT", "NEARUSDT", "ARKMUSDT"]
     static var engine: Engine?
     
     static func main() async throws {
