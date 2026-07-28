@@ -88,10 +88,10 @@ actor PositionManager {
             ReversePositionRule(
                 riskManager: self.riskManager,
                 closeBlock: { [weak self] in await self?.close($0, closeType: .reverse, currentPrice: $1, timestamp: $2) },
-                openBlock: { [weak self] in await self?.open(side: $0, price: $1, timestamp: $2) }
+                openBlock: { [weak self] in await self?.open(side: $0, price: $1, stop: $2, timestamp: $3) }
             ),
             InitialEntryRule(
-                openBlock: { [weak self] in await self?.open(side: $0, price: $1, timestamp: $2) }
+                openBlock: { [weak self] in await self?.open(side: $0, price: $1, stop: $2, timestamp: $3) }
             )
         ]
     }
@@ -116,7 +116,8 @@ actor PositionManager {
             bid: bestBid,
             ask: bestAsk,
             position: self.position,
-            lastTradeTimeStamp: self.lastTradeTimeStamp
+            lastTradeTimeStamp: self.lastTradeTimeStamp,
+            currentATR: signal.details.currentATR
         )
         
         if let hardStop = pipeline.first(where: { $0 is HardStopRule }) {
@@ -201,7 +202,7 @@ actor PositionManager {
         self.position = nil
     }
     
-    private func open(side: Position.Side, price: Double, timestamp: Int64) async {
+    private func open(side: Position.Side, price: Double, stop: Double, timestamp: Int64) async {
 //        do {
 //            let stop = side == .long ? price - stop : price + stop
 //            let qty = await riskManager.positionSize(entry: price, stop: stop)
@@ -217,10 +218,7 @@ actor PositionManager {
 //        } catch {
 //            print(">: \(error)")
 //        }
-        let stopPercent = 0.0025
-        let stopDistance = price * stopPercent
-        
-        let stop = side == .long ? price - stopDistance : price + stopDistance
+
         let qty = await riskManager.positionSize(entry: price, stop: stop)
         let position = Position(
             symbol: symbol,

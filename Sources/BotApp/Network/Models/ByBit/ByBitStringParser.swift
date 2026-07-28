@@ -14,6 +14,7 @@ nonisolated struct ByBitStringParser {
         case trade([TradeUpdate])
         case execution(Execution)
         case position(Position)
+        case kline(Kline.Result.Kandle)
     }
     
     private let scale: Scale
@@ -23,7 +24,7 @@ nonisolated struct ByBitStringParser {
     }
     
     func parseEvent(from json: String) -> Event? {
-        if json.contains("orderbook.50") {
+        if json.contains("orderbook") {
             return parseDepthUpdate(from: json).map { .depth($0) }
         }
         
@@ -37,6 +38,11 @@ nonisolated struct ByBitStringParser {
         
         if json.contains("position") {
             return parsePosition(from: json).map { .position($0) }
+        }
+        
+        if json.contains("kline") {
+//            parseKline(from: json)
+            return parseKline(from: json).map { .kline($0) }
         }
         
         return nil
@@ -169,6 +175,41 @@ nonisolated struct ByBitStringParser {
             bestPrice: Double(entryPrice) ?? 0.0,
             qty: Double(size) ?? 0.0,
             unrealisedPnl: Double(unrealisedPnl) ?? 0.0
+        )
+    }
+    
+    private func parseKline(from json: String) -> Kline.Result.Kandle? {
+        guard
+            let data = json.data(using: .utf8),
+            let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
+            let dataDict = json["data"] as? [[String: Any]],
+            let start = dataDict.first?["start"] as? Int64,
+            let end = dataDict.first?["end"] as? Int64,
+            let interval = dataDict.first?["interval"] as? String,
+            let open = dataDict.first?["open"] as? String,
+            let close = dataDict.first?["close"] as? String,
+            let high = dataDict.first?["high"] as? String,
+            let low = dataDict.first?["low"] as? String,
+            let volume = dataDict.first?["volume"] as? String,
+            let turnover = dataDict.first?["turnover"] as? String,
+            let confirm = dataDict.first?["confirm"] as? Bool,
+            let timestamp = dataDict.first?["timestamp"] as? Int64
+        else {
+            return nil
+        }
+        
+        return Kline.Result.Kandle(
+            start: start,
+            end: end,
+            interval: interval,
+            open: Double(open) ?? 0.0,
+            close: Double(close) ?? 0.0,
+            high: Double(high) ?? 0.0,
+            low: Double(low) ?? 0.0,
+            volume: Double(volume) ?? 0.0,
+            turnover: Double(turnover) ?? 0.0,
+            confirm: confirm,
+            timestamp: timestamp
         )
     }
 }

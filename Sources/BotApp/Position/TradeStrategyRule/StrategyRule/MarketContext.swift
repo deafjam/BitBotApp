@@ -13,6 +13,7 @@ struct MarketContext {
     let ask: Double
     let position: Position?
     let lastTradeTimeStamp: Int64
+    let currentATR: Double? 
     
     var currentPrice: Double {
         guard let position = position else { return .zero }

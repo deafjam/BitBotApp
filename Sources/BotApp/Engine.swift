@@ -22,6 +22,7 @@ final actor Engine {
     private let tradeBuffer = TradeBuffer()
     private let positionManager: PositionManager?
     private var lastEventTimestamps: Date?
+    private var atrCalculator = ATRCalculator(period: 14)
     
     init(
         symbol: String,
@@ -39,6 +40,7 @@ final actor Engine {
         )
         self.stringParser = ByBitStringParser(scale: scale)
         self.positionManager = try await PositionManager(symbol: symbol, scale: scale)
+        try await self.atrCalculator.fetchHistoryAndWarmUp(symbol: symbol)
     }
     
     public var orderBook: OrderBook {
@@ -52,7 +54,8 @@ final actor Engine {
                 op: "subscribe",
                 args: [
                     "orderbook.50.\(symbol)",
-                    "publicTrade.\(symbol)"
+                    "publicTrade.\(symbol)",
+                    "kline.1.\(symbol)"
                 ]
             )
         )
@@ -171,6 +174,11 @@ final actor Engine {
             case let .position(update):
                 print(">: position: \(update)")
                 await self.positionManager?.update(update)
+            case let .kline(update):
+                if update.confirm {
+                    let currentATR = await atrCalculator.update(high: update.high, low: update.low, close: update.close)
+                    await self.signalEngine.update(currentATR)
+                }
             }
             
         case .data(let data):

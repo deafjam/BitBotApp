@@ -39,8 +39,7 @@ struct BotApp {
     }
     
     private static func getScale(_ symbol: String) async throws -> Scale {
-        let market = MarketBackend()
-        let exchangeInfo = try await market.fetchInstrumentsInfo(symbol)
+        let exchangeInfo = try await MarketBackend().fetchInstrumentsInfo(symbol)
         let symbol = exchangeInfo.result.list.first(where: { $0.symbol == symbol })
         
         return try {

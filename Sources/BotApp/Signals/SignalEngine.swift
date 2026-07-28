@@ -32,6 +32,7 @@ struct SignalDetails: Sendable {
     let deltaConfirmation: Double
     let deltaAcceleration: Double
     let imbalance: Double
+    let currentATR: Double?
 }
 
 final actor SignalEngine {
@@ -40,6 +41,7 @@ final actor SignalEngine {
     private let deltaTrades: DeltaTrades
     private let ofiCalculator: OFICalculator
     private let spoofingDetector: SpoofingDetector
+    public var currentATR: Double?
     
     init(
         orderBook: OrderBook,
@@ -125,7 +127,8 @@ final actor SignalEngine {
                 ofiAcceleration: ofiAcceleration,
                 deltaConfirmation: deltaConfirmation,
                 deltaAcceleration: deltaAcceleration,
-                imbalance: imbalance
+                imbalance: imbalance,
+                currentATR: currentATR
             )
         )
     }
@@ -157,6 +160,10 @@ final actor SignalEngine {
     func update(_ update: [TradeUpdate]) async {
         await deltaTrades.update(update)
     }
+    
+    func update(_ currentATR: Double?) async {
+        self.currentATR = currentATR
+    }
 }
 
 nonisolated extension Double {
@@ -165,4 +172,3 @@ nonisolated extension Double {
         self > 0 ? 1 : self < 0 ? -1 : 0
     }
 }
-

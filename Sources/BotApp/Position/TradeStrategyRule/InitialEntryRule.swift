@@ -10,35 +10,43 @@ final class InitialEntryRule: TradeStrategyRule {
     let id = "initial_entry"
     private let scoreThreshold: Double
     private let cooldownPeriod: Int64
-    private let openBlock: (Position.Side, Double, Int64) async -> Void
+    private let atrMultiplier: Double
+    private let openBlock: (Position.Side, Double, Double, Int64) async -> Void
 
     init(
         scoreThreshold: Double = 0.8,
         cooldownPeriod: Int64 = 3000,
-        openBlock: @escaping (Position.Side, Double, Int64) async -> Void
+        atrMultiplier: Double = 2.0,
+        openBlock: @escaping (Position.Side, Double, Double, Int64) async -> Void
     ) {
         self.scoreThreshold = scoreThreshold
         self.cooldownPeriod = cooldownPeriod
+        self.atrMultiplier = atrMultiplier
         self.openBlock = openBlock
     }
 
     func evaluate(context: MarketContext) async -> StrategyDecision {
         guard
             context.position == nil,
-            context.timestamp - context.lastTradeTimeStamp > cooldownPeriod
+            context.timestamp - context.lastTradeTimeStamp > cooldownPeriod,
+            let currentATR = context.currentATR
         else {
             return .hold
         }
         
+        let stopDistance = currentATR * atrMultiplier
+        
         if context.signal.score > scoreThreshold && context.ask > .zero {
+            let dynamicStop = context.ask - stopDistance
             return .action(.openLong) {
-                await self.openBlock(.long, context.ask, context.timestamp)
+                await self.openBlock(.long, context.ask, dynamicStop, context.timestamp)
             }
         }
         
         if context.signal.score < -scoreThreshold && context.bid > .zero {
+            let dynamicStop = context.bid + stopDistance
             return .action(.openShort) {
-                await self.openBlock(.short, context.bid, context.timestamp)
+                await self.openBlock(.short, context.bid, dynamicStop, context.timestamp)
             }
         }
         
