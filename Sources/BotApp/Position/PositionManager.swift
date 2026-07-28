@@ -106,15 +106,15 @@ actor PositionManager {
         bestBid: Int64?,
         bestAsk: Int64?
     ) async -> TradeAction {
-        let bestBid = Double(bestBid ?? 0) / Double(scale.priceScale)
-        let bestAsk = Double(bestAsk ?? 0) / Double(scale.priceScale)
-        guard bestBid > 0, bestAsk > 0 else { return .hold }
+        let bid = Double(bestBid ?? 0) / Double(scale.priceScale)
+        let ask = Double(bestAsk ?? 0) / Double(scale.priceScale)
+        guard bid > 0, ask > 0 else { return .hold }
         
         let context = MarketContext(
             signal: signal,
             timestamp: timestamp,
-            bid: bestBid,
-            ask: bestAsk,
+            bid: bid,
+            ask: ask,
             position: self.position,
             lastTradeTimeStamp: self.lastTradeTimeStamp,
             currentATR: signal.details.currentATR
@@ -231,7 +231,7 @@ actor PositionManager {
         )
         let (_, pnl) = await riskManager.unreleasedPnl(position, price: price)
         print("""
-                >: open \(side): price: \(formattedPrice(price)), stop: \(formattedPrice(stop)), qty: \(formattedQty(qty)), unreleasedPnl: \(String(format: "%+.2f", pnl)), date: \(formattedDate(timestamp))
+                >: open \(side): price: \(formattedPrice(price)), stop: \(formattedPrice(stop)):(\(abs(price - stop)), qty: \(formattedQty(qty)), unreleasedPnl: \(String(format: "%+.2f", pnl)), date: \(formattedDate(timestamp))
               """
         )
         self.position = position
