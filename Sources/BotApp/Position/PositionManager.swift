@@ -231,7 +231,7 @@ actor PositionManager {
         )
         let (_, pnl) = await riskManager.unreleasedPnl(position, price: price)
         print("""
-                >: open \(side): price: \(formattedPrice(price)), stop: \(formattedPrice(stop)):(\(abs(price - stop)), qty: \(formattedQty(qty)), unreleasedPnl: \(String(format: "%+.2f", pnl)), date: \(formattedDate(timestamp))
+                >: open \(side): price: \(formattedPrice(price)), stop: \(formattedPrice(stop)):(\(String(format: "%.2f", abs(price - stop)))), qty: \(formattedQty(qty)), unreleasedPnl: \(String(format: "%+.2f", pnl)), date: \(formattedDate(timestamp))
               """
         )
         self.position = position

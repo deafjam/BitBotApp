@@ -193,14 +193,12 @@ extension Engine {
     
     func getSignal(_ update: OrderBookUpdate) async {
         /// isSnapshot
-        Task.detached(name: "signal.task", priority: .high) {
-            let signal = await self.signalEngine.calculate(now: update.timestamp)
-            _ = await self.positionManager?.update(
-                signal: signal,
-                timestamp: update.timestamp,
-                bestBid: self.orderBookSynchronizer.orderBook.lastBestBid,
-                bestAsk: self.orderBookSynchronizer.orderBook.lastBestAsk
-            )
-        }
+        let signal = await self.signalEngine.calculate(now: update.timestamp)
+        _ = await self.positionManager?.update(
+            signal: signal,
+            timestamp: update.timestamp,
+            bestBid: self.orderBookSynchronizer.orderBook.lastBestBid,
+            bestAsk: self.orderBookSynchronizer.orderBook.lastBestAsk
+        )
     }
 }
