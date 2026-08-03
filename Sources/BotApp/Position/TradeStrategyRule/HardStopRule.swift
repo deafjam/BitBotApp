@@ -8,9 +8,9 @@
 final class HardStopRule: TradeStrategyRule {
     
     let id = "hard_stop_loss"
-    private let closeBlock: (Position, Double, Int64) async -> Void
+    private let closeBlock: (Position, Double, Int64) async -> Position?
 
-    init(closeBlock: @escaping (Position, Double, Int64) async -> Void) {
+    init(closeBlock: @escaping (Position, Double, Int64) async -> Position?) {
         self.closeBlock = closeBlock
     }
 
@@ -23,7 +23,7 @@ final class HardStopRule: TradeStrategyRule {
         }
         
         return .action(.close) {
-            await self.closeBlock(position, context.currentPrice, context.timestamp)
+            return await self.closeBlock(position, context.currentPrice, context.timestamp)
         }
     }
     

@@ -9,52 +9,50 @@ import Foundation
 
 final actor OrderBook {
     
-    private let bids: LadderSide
-    private let asks: LadderSide
+    private var bids: LadderSide?
+    private var asks: LadderSide?
     
     public var lastBestBid: Int64?
     public var lastBestAsk: Int64?
     
-    init(
-        basePrice: Int64,
-        tickSize: Int64,
-        depth: Int64,
-    ) {
-        bids = LadderSide(
-            direction: .bid,
-            basePrice: basePrice,
-            tickSize: tickSize,
-            depth: depth
-        )
-        asks = LadderSide(
-            direction: .ask,
-            basePrice: basePrice,
-            tickSize: tickSize,
-            depth: depth
-        )
-    }
+    init() {}
     
     public var bestBid: Int64? {
-        bids.bestPrice()
+        bids?.bestPrice()
     }
     
     public var bestAsk: Int64? {
-        asks.bestPrice()
+        asks?.bestPrice()
+    }
+    
+    public func applySnapshot(bids: [Order], asks: [Order], tickSize: Int64, depth: Int64) {
+        // Очищаем и берем фактические лучшие цены из пришедшего пакета
+        let sortedBids = bids.sorted { $0.price > $1.price }
+        guard let currentBestBid = sortedBids.first?.price else { return }
+        let sharedBasePrice = currentBestBid - (depth / 2) * tickSize
+        
+        self.bids = LadderSide(direction: .bid, basePrice: sharedBasePrice, tickSize: tickSize, depth: depth)
+        self.asks = LadderSide(direction: .ask, basePrice: sharedBasePrice, tickSize: tickSize, depth: depth)
+        
+        // Заполняем данными
+        for ask in asks { self.asks?.update(price: ask.price, qty: ask.qty) }
+        for bid in bids { self.bids?.update(price: bid.price, qty: bid.qty) }
+        
+        self.lastBestBid = self.bids?.bestPrice()
+        self.lastBestAsk = self.asks?.bestPrice()
     }
     
     public func applyUpdate(bids: [Order], asks: [Order]) {
-        for ask in asks {
-            self.asks.update(price: ask.price, qty: ask.qty)
-        }
+        for ask in asks { self.asks?.update(price: ask.price, qty: ask.qty) }
+        for bid in bids { self.bids?.update(price: bid.price, qty: bid.qty) }
         
-        for bid in bids {
-            self.bids.update(price: bid.price, qty: bid.qty)
-        }
-        
-        lastBestBid = self.bids.bestPrice()
-        lastBestAsk = self.asks.bestPrice()
+        lastBestBid = self.bids?.bestPrice()
+        lastBestAsk = self.asks?.bestPrice()
         
         #if DEBUG
+        if lastBestBid == nil || lastBestAsk == nil {
+            print("⚠️ Критическая ошибка: bid: \(lastBestBid), ask: \(lastBestBid)")
+        }
         if let bestBid = lastBestBid, let bestAsk = lastBestAsk, bestBid >= bestAsk {
             print("⚠️ Критическая ошибка: стакан пересекся! Bid: \(bestBid), Ask: \(bestAsk)")
         }
@@ -65,27 +63,43 @@ final actor OrderBook {
         bids bidPrices: [Int64],
         asks askPrices: [Int64]
     ) -> ([Int64], [Int64]) {
-        let bidQtys = bidPrices.map {
-            bids.qty(at: $0)
+        let bidQtys = bidPrices.compactMap {
+            bids?.qty(at: $0)
         }
         
-        let askQtys = askPrices.map {
-            asks.qty(at: $0)
+        let askQtys = askPrices.compactMap {
+            asks?.qty(at: $0)
         }
         
         return (bidQtys, askQtys)
     }
     
+    @inline(__always)
+    public func bid(at index: Int) -> Level {
+        bids?.level(at: index) ?? Level(qty: 0)
+    }
+    
+    @inline(__always)
+    public func ask(at index: Int) -> Level {
+        asks?.level(at: index) ?? Level(qty: 0)
+    }
     
     public func clear() {
-        bids.clear()
-        asks.clear()
+        bids?.clear()
+        asks?.clear()
     }
 }
 
 extension OrderBook {
     
     func imbalance(levels: Int = 10) async -> Double {
+        guard
+            let bids,
+            let asks
+        else {
+            return 0
+        }
+        
         let bestBid = bids.bestIndex
         let bestAsk = asks.bestIndex
         
@@ -116,7 +130,9 @@ extension OrderBook {
     private func microprice() async -> Double? {
         guard
             let bestBidPrice = bestBid,
-            let bestAskPrice = bestAsk
+            let bestAskPrice = bestAsk,
+            let bids = bids,
+            let asks = asks
         else {
             return nil
         }
@@ -148,5 +164,24 @@ extension OrderBook {
         guard halfSpread > 0 else { return 0 }
         let signal = (micro - mid) / halfSpread
         return max(-1, min(signal, 1))
+    }
+}
+
+extension OrderBook {
+    
+    func weightedBookVolume(levels: Int) async -> (bid: Double, ask: Double) {
+
+        var bid = 0.0
+        var ask = 0.0
+
+        for i in 0..<levels {
+
+            let weight = 1.0 / Double(i + 1)
+
+            bid += Double(self.bid(at: i).qty) * weight
+            ask += Double(self.ask(at: i).qty) * weight
+        }
+
+        return (bid, ask)
     }
 }

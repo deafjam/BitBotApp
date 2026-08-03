@@ -25,13 +25,7 @@ struct SignalDetails: Sendable {
     let ofi3: Double
     let ofi5: Double
     let delta1: Double
-    let delta3: Double
     let delta5: Double
-    let ofiConfirmation: Double
-    let ofiAcceleration: Double
-    let deltaConfirmation: Double
-    let deltaAcceleration: Double
-    let imbalance: Double
     let currentATR: Double?
 }
 
@@ -41,77 +35,84 @@ final actor SignalEngine {
     private let deltaTrades: DeltaTrades
     private let ofiCalculator: OFICalculator
     private let spoofingDetector: SpoofingDetector
+    private let bookPressure: BookPressureCalculator
     public var currentATR: Double?
     
     init(
         orderBook: OrderBook,
         deltaTrades: DeltaTrades,
         ofiCalculator: OFICalculator,
-        spoofingDetector: SpoofingDetector
+        spoofingDetector: SpoofingDetector,
+        bookPressure: BookPressureCalculator
     ) {
         self.orderBook = orderBook
         self.deltaTrades = deltaTrades
         self.ofiCalculator = ofiCalculator
         self.spoofingDetector = spoofingDetector
+        self.bookPressure = bookPressure
     }
     
     public func calculate(now: Int64) async -> SignalResult {
         let ofi1 = await ofiCalculator.normalizedOfi(count: 1, now: now)
         let ofi3 = await ofiCalculator.normalizedOfi(count: 3, now: now)
         let ofi5 = await ofiCalculator.normalizedOfi(count: 5, now: now)
+        
         let delta1 = await deltaTrades.normilizedDelta(last: 1, now: now)
-        let delta3 = await deltaTrades.normilizedDelta(last: 3, now: now)
         let delta5 = await deltaTrades.normilizedDelta(last: 5, now: now)
         
-        let ofi = ofi1 * 0.18
-                + ofi3 * 0.12
-                + ofi5 * 0.05
-        let delta = delta1 * 0.16
-                  + delta3 * 0.10
-                  + delta5 * 0.04
-        let ofiConfirmation = ofi1 * 0.5 + ofi3 * 0.3 + ofi5 * 0.2
-        let deltaConfirmation = delta1 * 0.5 + delta3 * 0.3 + delta5 * 0.2
-        
-        let ofiAcceleration = ((ofi1 - ofi3) * 0.7 + (ofi3 - ofi5) * 0.3) * 0.05
-        let deltaAcceleration = (delta1 - delta5) * 0.05
+        // Поток агрессивных действий
+        let flow =
+              ofi1 * 0.50
+            + ofi3 * 0.30
+            + ofi5 * 0.10
+            + delta1 * 0.10
 
-        let microprice = await orderBook.microprice() * 0.10
-        let confirmation = (ofiConfirmation + deltaConfirmation) * 0.04
+        // Ускорение потока
+        let momentum = tanh(((ofi1 - ofi3) * 0.7 + (delta1 - delta5) * 0.3) * 2.0)
+
+        // Ликвидность стакана
+        let imbalance = await orderBook.imbalance()
+        
+        let pressure100 = await bookPressure.pressure(last: 100, now: now)
+        let pressure300 = await bookPressure.pressure(last: 300, now: now)
+        let pressure1000 = await bookPressure.pressure(last: 1000, now: now)
+        
+        let bookPressure =
+            pressure100 * 0.55
+            + pressure300 * 0.30
+            + pressure1000 * 0.15
+        
+        
+        let liquidity =
+            imbalance * 0.60
+            + bookPressure * 0.40
+        
+        // 4. Цена внутри спреда
+        let microprice = await orderBook.microprice()
+        
+        // 5. Spoofing
+        let spoof = await spoofingDetector.score()
         
         var score =
-            ofi
-            + delta
-            + confirmation
-            + ofiAcceleration
-            + deltaAcceleration
-            + microprice
+            flow * 0.40
+            + momentum * 0.15
+            + liquidity * 0.15
+            + microprice * 0.20
+            + spoof * 0.10
         
-        let imbalance = await orderBook.imbalance()
-        if imbalance.sign == ofi.sign &&
-            imbalance.sign == delta.sign {
-            score += imbalance * 0.10
-        } else {
-            score -= abs(imbalance) * 0.03
-        }
-        let spoof = await spoofingDetector.score()
-        if spoof.sign == ofi.sign &&
-            spoof.sign == delta.sign {
-            score += spoof * 0.06
-        } else {
-            score -= abs(spoof) * 0.02
-        }
         
+        // 6. Absorption
         switch await absorption(ofi1: ofi1, delta1: delta1) {
         case .buy(let strength):
-            score += strength * 0.08
+            score += strength * 0.20
         case .sell(let strength):
-            score -= strength * 0.08
-        default:
+            score -= strength * 0.20
+        case .none:
             break
         }
         
-        let confidence = abs(tanh(score))
         score = max(-1, min(score, 1))
+        let confidence = abs(tanh(score * 1.5))
         
         return SignalResult(
             score: score,
@@ -121,19 +122,14 @@ final actor SignalEngine {
                 ofi3: ofi3,
                 ofi5: ofi5,
                 delta1: delta1,
-                delta3: delta3,
                 delta5: delta5,
-                ofiConfirmation: ofiConfirmation,
-                ofiAcceleration: ofiAcceleration,
-                deltaConfirmation: deltaConfirmation,
-                deltaAcceleration: deltaAcceleration,
-                imbalance: imbalance,
                 currentATR: currentATR
             )
         )
     }
     
     private func absorption(ofi1: Double, delta1: Double) async -> Absorption {
+        guard abs(ofi1) > 0.4 || abs(delta1) > 0.4 else { return .none }
         guard ofi1 * delta1 < 0 else { return .none }
         let strength = abs(ofi1 - delta1) / 2
         

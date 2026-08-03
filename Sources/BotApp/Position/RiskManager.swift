@@ -23,7 +23,7 @@ final actor RiskManager {
     private let symbol: String
     private let leverage: Double = 10
     private let safetyFactor = 0.97
-    private let fee: Double
+    public let fee: Double
     private let qtyStep: Double
     
     init(
@@ -53,7 +53,7 @@ final actor RiskManager {
             case .taker: return symbolInfo.takerValue
             }
         }()
-        
+//        self.fee = 0.0002
            
         self.qtyStep = try await MarketBackend().fetchInstrumentsInfo(symbol)
             .result
@@ -61,7 +61,7 @@ final actor RiskManager {
             .first(where: { $0.symbol == symbol })?
             .lotSizeFilter
             .qtyStepValue ?? 0.001
-        print(">: Starting ... \(symbol), riskPercent: \(riskPercent * 100), accountBalance: \(accountBalance), fee: \(self.fee)")
+        print("Starting ... \(symbol), riskPercent: \(riskPercent * 100), accountBalance: \(accountBalance), fee: \(self.fee)")
     }
     
     func apply(pnl: Double) {

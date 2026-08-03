@@ -22,21 +22,22 @@ final actor Engine {
     private let tradeBuffer = TradeBuffer()
     private let positionManager: PositionManager?
     private var lastEventTimestamps: Date?
-    private var atrCalculator = ATRCalculator(period: 14)
+    private let atrCalculator = ATRCalculator(period: 14)
+    private let bookPressure = BookPressureCalculator()
     
     init(
         symbol: String,
-        symbolLastPrice: Int64,
         scale: Scale
     ) async throws {
         self.symbol = symbol
         self.scale = scale
-        self.orderBookSynchronizer = DepthSynchronizer(symbolLastPrice: symbolLastPrice)
+        self.orderBookSynchronizer = DepthSynchronizer()
         self.signalEngine = SignalEngine(
             orderBook: orderBookSynchronizer.orderBook,
             deltaTrades: DeltaTrades(),
             ofiCalculator: OFICalculator(orderBook: orderBookSynchronizer.orderBook),
-            spoofingDetector: SpoofingDetector(tradeBuffer: tradeBuffer)
+            spoofingDetector: SpoofingDetector(tradeBuffer: tradeBuffer),
+            bookPressure: bookPressure
         )
         self.stringParser = ByBitStringParser(scale: scale)
         self.positionManager = try await PositionManager(symbol: symbol, scale: scale)
@@ -103,7 +104,7 @@ final actor Engine {
     }
     
     private func listen(_ socketStream: SocketStream) async throws {
-        startTimeoutChecker(timeoutInterval: 3.0)
+//        startTimeoutChecker(timeoutInterval: 3.0)
         do {
             for try await message in socketStream {
                 lastEventTimestamps = Date()
@@ -121,8 +122,8 @@ final actor Engine {
         Task { [weak self] in
             while true {
                 try? await Task.sleep(nanoseconds: UInt64(timeoutInterval * 1_000_000_000))
-                guard let self = self else { break }
-                let lastEvent = await self.getLastEventTimestamp()
+                guard let self else { break }
+                let lastEvent = await getLastEventTimestamp()
                 let timeSinceLastEvent = Date().timeIntervalSince(lastEvent)
                 
                 if timeSinceLastEvent >= timeoutInterval {
@@ -165,6 +166,8 @@ final actor Engine {
                         asks: update.asks
                     )
                 )
+                let volume = await orderBookSynchronizer.orderBook.weightedBookVolume(levels: 5)
+                await bookPressure.update(timestamp: update.timestamp, bidVolume: volume.bid, askVolume: volume.ask)
                 await getSignal(update)
             case let .trade(update):
                 await tradeBuffer.append(update)
@@ -192,7 +195,6 @@ final actor Engine {
 extension Engine {
     
     func getSignal(_ update: OrderBookUpdate) async {
-        /// isSnapshot
         let signal = await self.signalEngine.calculate(now: update.timestamp)
         _ = await self.positionManager?.update(
             signal: signal,

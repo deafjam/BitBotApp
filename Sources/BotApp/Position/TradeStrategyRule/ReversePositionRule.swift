@@ -12,63 +12,67 @@ final class ReversePositionRule: TradeStrategyRule {
     private let scoreThreshold: Double
     private let atrMultiplier: Double
     
-    private let closeBlock: (Position, Double, Int64) async -> Void
-    private let openBlock: (Position.Side, Double, Double, Int64) async -> Void
+    private let reverseBlock: (Position, Position.Side, Double, Double, Int64) async -> Position?
 
     init(
         riskManager: RiskManager,
         scoreThreshold: Double = 0.8,
         atrMultiplier: Double = 2.0,
-        closeBlock: @escaping (Position, Double, Int64) async -> Void,
-        openBlock: @escaping (Position.Side, Double, Double, Int64) async -> Void
+        reverseBlock: @escaping (Position, Position.Side, Double, Double, Int64) async -> Position?
     ) {
         self.riskManager = riskManager
         self.scoreThreshold = scoreThreshold
         self.atrMultiplier = atrMultiplier
-        self.closeBlock = closeBlock
-        self.openBlock = openBlock
+        self.reverseBlock = reverseBlock
     }
 
     func evaluate(context: MarketContext) async -> StrategyDecision {
         guard
             let position = context.position,
-            let currentATR = context.currentATR
+            let currentATR = context.signal.details.currentATR
         else {
             return .hold
         }
-        let (_, pnl) = await riskManager.unreleasedPnl(position, price: context.currentPrice)
         
-        // Переворот разрешен только если текущая позиция в плюсе
+        // 1. Проверяем условие работы ПОСЛЕ BreakevenRule.
+        // Переворот разрешен только если позиция УЖЕ защищена (находится в БУ)
+        let isAtBreakeven = position.side == .long
+            ? (position.stopPrice >= position.entryPrice)
+            : (position.stopPrice <= position.entryPrice)
+        
+        guard isAtBreakeven else { return .hold }
+        
+        // 2. Дополнительный фильтр по прибыли (P&L должен быть положительным)
+        let (_, pnl) = await riskManager.unreleasedPnl(position, price: context.currentPrice)
         guard pnl > 0 else { return .hold }
         
         let stopDistance = currentATR * atrMultiplier
         
+        // 3. Проверяем сигналы на переворот
         switch position.side {
         case .long:
-            if context.signal.score < -scoreThreshold {
+            // Переворот LONG -> SHORT
+            if context.signal.score < -scoreThreshold && context.bid > .zero {
+                // Вход в шорт по цене Bid, стоп-лосс ставится ВЫШЕ цены входа
                 let dynamicStop = context.bid + stopDistance
-                return .action(.reverseToShort) {
-                    await self.closeBlock(position, context.currentPrice, context.timestamp)
-                    await self.openBlock(.short, context.ask, dynamicStop, context.timestamp)
-                    print("""
-                                    reverseToShort
-                          """
-                    )
+                
+                return .action(.hold) { [position] in
+                    return await self.reverseBlock(position, .short, context.bid, dynamicStop, context.timestamp)
                 }
             }
+            
         case .short:
-            if context.signal.score > scoreThreshold {
-                let dynamicStop = context.bid - stopDistance
-                return .action(.reverseToLong) {
-                    await self.closeBlock(position, context.currentPrice, context.timestamp)
-                    await self.openBlock(.long, context.ask, dynamicStop, context.timestamp)
-                    print("""
-                                    reverseToLong
-                          """
-                    )
+            // Переворот SHORT -> LONG
+            if context.signal.score > scoreThreshold && context.ask > .zero {
+                // Вход в лонг по цене Ask, стоп-лосс ставится НИЖЕ цены входа
+                let dynamicStop = context.ask - stopDistance
+                
+                return .action(.hold) { [position] in
+                    return await self.reverseBlock(position, .long, context.ask, dynamicStop, context.timestamp)
                 }
             }
         }
+        
         return .hold
     }
 }

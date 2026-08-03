@@ -16,8 +16,7 @@ struct BotApp {
         do {
             let ticker = try await getBestTicker()
             let scale = try await getScale(ticker.symbol)
-            let symbolLastPrice = scale.scalePrice(ticker.lastPrice)
-            Self.engine = try await Engine(symbol: ticker.symbol, symbolLastPrice: symbolLastPrice, scale: scale)
+            Self.engine = try await Engine(symbol: ticker.symbol, scale: scale)
             try await engine?.start()
         } catch {
             print(">: error: \(error)")

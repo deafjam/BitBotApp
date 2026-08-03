@@ -24,28 +24,26 @@ final actor DepthSynchronizer {
     public let orderBook: OrderBook
     private var isResyncing = false
     
-    init(symbolLastPrice: Int64) {
-        self.orderBook = OrderBook(
-            basePrice: symbolLastPrice,
-            tickSize: 1,
-            depth: 100000
-        )
+    private let tickSize: Int64 = 1
+    private let maxDepth: Int64 = 100000
+    
+    init() {
+        self.orderBook = OrderBook()
     }
     
     func onWebSocketEvent(_ event: DepthEvent) async {
         guard !isResyncing else { return }
         if event.isSnapshot {
             await applySnapshot(event)
+            return
         }
-        
         guard isSnapshotLoaded else { return }
-        
         await applyLive(event)
     }
     
     private func applySnapshot(_ event: DepthEvent) async {
         await orderBook.clear()
-        await orderBook.applyUpdate(bids: event.bids, asks: event.asks)
+        await orderBook.applySnapshot(bids: event.bids, asks: event.asks, tickSize: tickSize, depth: maxDepth)
         self.lastSequence = event.sequence
         isSnapshotLoaded = true
     }

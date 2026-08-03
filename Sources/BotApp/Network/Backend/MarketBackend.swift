@@ -21,17 +21,14 @@ final class MarketBackend {
     }
     
     func fetchKline(symbol: String, interval: String = "1") async throws -> Kline {
-        let queryItems = [
-            URLQueryItem(name: "symbol", value: symbol),
-            URLQueryItem(name: "category", value: "linear"),
-            URLQueryItem(name: "interval", value: interval),
-            URLQueryItem(name: "limit", value: "200")
-        ]
-        
         let request = try await RequestBuilder()
             .setPath("/v5/market/kline")
-            .addQueryItems(queryItems)
-            .addSignaturedHeaders(queryItems)
+            .addQueryItems([
+                URLQueryItem(name: "symbol", value: symbol),
+                URLQueryItem(name: "category", value: "linear"),
+                URLQueryItem(name: "interval", value: interval),
+                URLQueryItem(name: "limit", value: "200")
+            ])
             .build()
         return try await NetworkClient.execute(request)
     }

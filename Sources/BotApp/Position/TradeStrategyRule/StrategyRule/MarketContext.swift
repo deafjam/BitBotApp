@@ -13,10 +13,23 @@ struct MarketContext {
     let ask: Double
     let position: Position?
     let lastTradeTimeStamp: Int64
-    let currentATR: Double? 
     
     var currentPrice: Double {
         guard let position = position else { return .zero }
         return position.side == .long ? bid : ask
+    }
+}
+
+extension MarketContext {
+    /// Создает копию контекста с обновленным состоянием позиции
+    func updating(position: Position?) -> MarketContext {
+        return MarketContext(
+            signal: signal,
+            timestamp: timestamp,
+            bid: bid,
+            ask: ask,
+            position: position,
+            lastTradeTimeStamp: lastTradeTimeStamp
+        )
     }
 }

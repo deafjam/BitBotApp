@@ -10,7 +10,7 @@ import Foundation
 
 nonisolated struct Position: Sendable {
     
-    enum Side: Sendable {
+    enum Side: String, Sendable {
         case long
         case short
         
@@ -29,4 +29,6 @@ nonisolated struct Position: Sendable {
     
     var additions: Int = 0
     var lastAdditionAt: Int64 = 0
+    
+    var isTakeProfitTriggered: Bool = false 
 }

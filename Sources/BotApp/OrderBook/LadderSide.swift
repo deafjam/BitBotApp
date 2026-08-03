@@ -53,7 +53,6 @@ final class LadderSide: @unchecked Sendable {
     @inline(__always)
     func update(price: Int64, qty: Int64) {
         let index = (price - basePrice) / tickSize
-        
         guard index >= 0 && index < depth else { return }
         
         levels[Int(index)].qty = qty
@@ -114,6 +113,19 @@ final class LadderSide: @unchecked Sendable {
             guard bestIndex < depth else { return nil }
             return basePrice + bestIndex * tickSize
         }
+    }
+    
+    @inline(__always)
+    func level(at index: Int) -> Level? {
+        let targetIndex: Int
+        if direction == .bid {
+            targetIndex = Int(bestIndex) - index
+        } else {
+            targetIndex = Int(bestIndex) + index
+        }
+        
+        guard targetIndex >= 0 && targetIndex < depth else { return Level(qty: 0) }
+        return levels[targetIndex]
     }
     
     @inline(__always)
