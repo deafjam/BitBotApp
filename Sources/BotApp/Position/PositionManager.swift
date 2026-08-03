@@ -107,10 +107,8 @@ actor PositionManager {
 //                positionUpdater: { [weak self] position in await self?.updatePositionState(position) }
 //            ),
         ]
-        await coordinator.setupRules(rules)
+        await coordinator.setRules(rules)
     }
-    
-    private var localLastTradeTimestamp: Int64 = 0
     
     func update(
         signal: SignalResult,
@@ -190,7 +188,6 @@ actor PositionManager {
           
           """
         )
-//        self.position = nil
     }
     
     private func trailing(_ position: Position, oldStop: Double, newStop: Double, trailingDistance: Double) async {

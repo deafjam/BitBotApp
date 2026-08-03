@@ -14,7 +14,7 @@ actor StrategyCoordinator {
         self.positionStore = positionStore
     }
     
-    func setupRules( _ rules: [any TradeStrategyRule]) {
+    func setRules( _ rules: [any TradeStrategyRule]) {
         self.rules = rules
     }
     
