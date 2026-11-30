@@ -61,6 +61,11 @@ final class BreakevenRule: TradeStrategyRule {
         // Используем универсальный метод округления до знаков биржи
         let roundedStop = calculatedStop.roundedTo(places: 1)
         
+        guard
+            (position.side == .short && roundedStop <= position.stopPrice) || (position.side == .long && roundedStop >= position.stopPrice)
+        else {
+            return .hold
+        }
         
         // 4. Устанавливаем стоп на уровень цены входа +- комиссия
         let oldStop = position.stopPrice
