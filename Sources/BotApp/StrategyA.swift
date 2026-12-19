@@ -82,8 +82,8 @@ final actor StrategyA: IStrategy {
         try await self.atrCalculator.fetchHistoryAndWarmUp(symbol: symbol)
         try await self.trendCalculator.fetchHistoryAndWarmUp(symbol: symbol)
         self.positionManager = try await PositionManager(symbol: symbol, scale: scale, eventManager: eventManager)
-        try await broadcaster.start()
         startListening()
+        try await broadcaster.start()
     }
     
     deinit {
