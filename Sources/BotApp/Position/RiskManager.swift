@@ -28,7 +28,7 @@ final actor RiskManager {
     
     init(
         symbol: String,
-        accountBalance: Double = 303.27,
+        accountBalance: Double = 110,
         feeType: FeeType = .maker
     ) async throws {
         self.symbol = symbol
@@ -53,7 +53,6 @@ final actor RiskManager {
             case .taker: return symbolInfo.takerValue
             }
         }()
-//        self.fee = 0.0002
            
         self.qtyStep = try await MarketBackend().fetchInstrumentsInfo(symbol)
             .result

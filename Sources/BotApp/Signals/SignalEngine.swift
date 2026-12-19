@@ -27,6 +27,7 @@ struct SignalDetails: Sendable {
     let delta1: Double
     let delta5: Double
     let currentATR: Double?
+    let currentTrend: TrendDirection
 }
 
 final actor SignalEngine {
@@ -37,6 +38,7 @@ final actor SignalEngine {
     private let spoofingDetector: SpoofingDetector
     private let bookPressure: BookPressureCalculator
     public var currentATR: Double?
+    public var currentTrend: TrendDirection = .flat
     
     init(
         orderBook: OrderBook,
@@ -82,7 +84,6 @@ final actor SignalEngine {
             + pressure300 * 0.30
             + pressure1000 * 0.15
         
-        
         let liquidity =
             imbalance * 0.60
             + bookPressure * 0.40
@@ -123,7 +124,8 @@ final actor SignalEngine {
                 ofi5: ofi5,
                 delta1: delta1,
                 delta5: delta5,
-                currentATR: currentATR
+                currentATR: currentATR,
+                currentTrend: currentTrend
             )
         )
     }
@@ -159,6 +161,10 @@ final actor SignalEngine {
     
     func update(_ currentATR: Double?) async {
         self.currentATR = currentATR
+    }
+    
+    func update(_ currentTrend: TrendDirection) async {
+        self.currentTrend = currentTrend
     }
 }
 

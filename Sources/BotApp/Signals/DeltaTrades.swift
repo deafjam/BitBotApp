@@ -23,13 +23,25 @@ final actor DeltaTrades {
     private var scale: Double = 1
     private let alpha = 0.02
     
-    init() {
+    // Порог фильтрации: отсекаем сделки объемом меньше $500
+    private let minVolumeUSD: Int64
+    
+    init(
+        scale: Scale,
+        minVolumeUSD: Int64 = 200 // на Bybit фильтр minVolumeUSD $150.0 -- $200.0, а на MEXC - $500
+    ) {
         self.buckets.reserveCapacity(capacity)
+        self.minVolumeUSD = minVolumeUSD * Int64(scale.priceScale) * Int64(scale.qtyScale)
     }
     
     @inline(__always)
     func update(_ trades: [TradeUpdate]) {
         for trade in trades {
+            let dollarVolume = trade.qty * trade.price
+            
+            // ФИЛЬТР ШУМА: Полностью игнорируем маркет-ордера ботов-"стиралок"
+            guard dollarVolume >= minVolumeUSD else { continue }
+            
             let second = trade.timestamp / 1000
             if let last = buckets.last, last.second == second {
                 if case .buy = trade.side {
@@ -40,11 +52,7 @@ final actor DeltaTrades {
                 return
             }
             
-            var bucket = DeltaBucket(
-                second: second,
-                buy: 0,
-                sell: 0
-            )
+            var bucket = DeltaBucket(second: second, buy: 0, sell: 0)
             
             if trade.side == .buy {
                 bucket.buy = trade.qty

@@ -39,8 +39,8 @@ nonisolated struct ByBitApiKeys {
         secretKey: "PZd5P0baQQrPqOFYUOe9iF4yCoS4HbfjIFHE"
     )
     static let testnet = ByBitApiKeys(
-        apiKey: "wKwHYS2X2RXNFDO1ur",
-        secretKey: "oa0dQcNicrhX5wUlq7sb2dTIfbXBxLiWUQRy"
+        apiKey: "vKDvA588e4hUYap6p4",
+        secretKey: "3VShuZbfd7aQgSuKyq8clOhztp1Ab5sZilA2"
     )
 }
 

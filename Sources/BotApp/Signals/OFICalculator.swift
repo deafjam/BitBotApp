@@ -27,13 +27,18 @@ final actor OFICalculator {
     private var scale: Double = 1
     private let alpha = 0.02
     
+    private let minVolumeUSD: Int64
+    
     init(
         orderBook: OrderBook,
-        maxDistance: Int64 = 500
+        maxDistance: Int64 = 500,
+        minVolumeUSD: Int64 = 500,
+        scale: Scale
     ) {
         self.buckets.reserveCapacity(capacity)
         self.orderBook = orderBook
         self.maxDistance = maxDistance
+        self.minVolumeUSD = minVolumeUSD * Int64(scale.priceScale) * Int64(scale.qtyScale)
     }
     
     @inline(__always)
@@ -52,6 +57,11 @@ final actor OFICalculator {
         
         for (bid, oldQty) in zip(bids, oldBidQtys) {
             guard abs(bid.price - midPrice) <= maxDistance else { continue }
+            
+            let currentVolumeScaled = bid.price * bid.qty
+            let oldVolumeScaled = bid.price * oldQty
+            guard currentVolumeScaled >= minVolumeUSD || oldVolumeScaled >= minVolumeUSD else { continue }
+            
             if let prevBid = lastBestBid {
                 if bid.price > prevBid {
                     // Цена уровня выше предыдущего лучшего бида -> чистый приток спроса
@@ -70,6 +80,11 @@ final actor OFICalculator {
         
         for (ask, oldQty) in zip(asks, oldAskQtys) {
             guard abs(ask.price - midPrice) <= maxDistance else { continue }
+            
+            let currentVolumeScaled = ask.price * ask.qty
+            let oldVolumeScaled = ask.price * oldQty
+            guard currentVolumeScaled >= minVolumeUSD || oldVolumeScaled >= minVolumeUSD else { continue }
+            
             if let prevAsk = lastBestAsk {
                 if ask.price < prevAsk {
                     // Цена предложения упала -> агрессивное давление продаж

@@ -41,7 +41,6 @@ nonisolated struct ByBitStringParser {
         }
         
         if json.contains("kline") {
-//            parseKline(from: json)
             return parseKline(from: json).map { .kline($0) }
         }
         
@@ -168,13 +167,15 @@ nonisolated struct ByBitStringParser {
         }
         
         return Position(
+            id: UUID().uuidString,
             symbol: symbol,
             side: side?.lowercased() == "buy" ? .long : .short,
-            firstEntryPrice: Double(entryPrice) ?? 0.0,
             entryPrice: Double(entryPrice) ?? 0.0,
             bestPrice: Double(entryPrice) ?? 0.0,
             qty: Double(size) ?? 0.0,
-            unrealisedPnl: Double(unrealisedPnl) ?? 0.0
+            unrealisedPnl: Double(unrealisedPnl) ?? 0.0,
+            openedTimestamp: 0,
+            firstEntryPrice: Double(entryPrice) ?? 0.0
         )
     }
     

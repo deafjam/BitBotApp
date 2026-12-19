@@ -26,7 +26,6 @@ final actor OrderBook {
     }
     
     public func applySnapshot(bids: [Order], asks: [Order], tickSize: Int64, depth: Int64) {
-        // Очищаем и берем фактические лучшие цены из пришедшего пакета
         let sortedBids = bids.sorted { $0.price > $1.price }
         guard let currentBestBid = sortedBids.first?.price else { return }
         let sharedBasePrice = currentBestBid - (depth / 2) * tickSize
@@ -34,7 +33,6 @@ final actor OrderBook {
         self.bids = LadderSide(direction: .bid, basePrice: sharedBasePrice, tickSize: tickSize, depth: depth)
         self.asks = LadderSide(direction: .ask, basePrice: sharedBasePrice, tickSize: tickSize, depth: depth)
         
-        // Заполняем данными
         for ask in asks { self.asks?.update(price: ask.price, qty: ask.qty) }
         for bid in bids { self.bids?.update(price: bid.price, qty: bid.qty) }
         

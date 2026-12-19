@@ -1,5 +1,4 @@
 {
-  "originHash" : "0184e558a7012562b5fc957f1b1db4f01c3dfcb65e5f4c8e0b4302570385d025",
   "pins" : [
     {
       "identity" : "swift-atomics",
@@ -38,5 +37,5 @@
       }
     }
   ],
-  "version" : 3
+  "version" : 2
 }

@@ -32,7 +32,7 @@ final actor RequestBuilder {
     private var headers: [String: String] = [:]
     private var body: Data? = nil
     
-    static let api = ByBitMarketType.mainnet
+    static let api = ByBitMarketType.testnet
     
     init(host: String = api.endpoint.rest, session: URLSession = .shared, decoder: JSONDecoder = JSONDecoder()) {
         self.host = host
@@ -132,7 +132,6 @@ final actor RequestBuilder {
         return signature.map { String(format: "%02hhx", $0)}.joined()
     }
     
-    // Финальная сборка URLRequest
     func build() throws -> (URLRequest, URLSession, JSONDecoder) {
         var components = URLComponents()
         components.scheme = "https"

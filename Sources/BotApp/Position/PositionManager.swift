@@ -38,6 +38,7 @@ actor PositionManager {
     private let order = OrderBackend()
     private var isProcessing = false
     private var lastTradeTimeStamp: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+    private let eventManager: UIEventManager
     
     private static let logDateFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -47,21 +48,30 @@ actor PositionManager {
     
     init(
         symbol: String,
-        scale: Scale
+        scale: Scale,
+        eventManager: UIEventManager
     ) async throws {
         self.symbol = symbol
         self.riskManager = try await RiskManager(symbol: symbol)
         self.positionStore = PositionStore()
         self.coordinator = StrategyCoordinator(positionStore: positionStore)
         self.scale = scale
+        self.eventManager = eventManager
         await setupRules()
     }
      
     func setupRules() async {
         let rules: [TradeStrategyRule] = [
+//            TimeExpirationRule(
+//                closeBlock: { [weak self] position, price, timestamp in
+//                    await self?.close(position, closeType: .stop, currentPrice: price, timestamp: timestamp)
+//                    return nil
+//                }
+//            ),
             HardStopRule(
                 closeBlock: { [weak self] position, price, timestamp in
                     await self?.update(timestamp)
+                    await self?.eventManager.notifyPositionClosed(id: position.id, reason: "HARD_STOP", price: price)
                     await self?.close(position, closeType: .stop, currentPrice: price, timestamp: timestamp)
                     return nil
                 }
@@ -75,20 +85,21 @@ actor PositionManager {
                 riskManager: self.riskManager,
                 updateBlock: { [weak self] position, price, oldStop, newStop in
                     await self?.updateStopToBreakeven(position, price: price, oldStop: oldStop, newStop: newStop)
+                    await self?.eventManager.notifyStopPriceChanged(id: position.id, reason: "BREAKEVEN", oldStop: position.stopPrice, newStop: newStop)
                     return position
                 }
             ),
-            ReversePositionRule(
-                riskManager: self.riskManager,
-                reverseBlock: { [weak self] oldPosition, newSide, entryPrice, stopPrice, timestamp in
-                    await self?.close(oldPosition, closeType: .half, currentPrice: entryPrice, timestamp: timestamp)
-                    print("""
-                                    reverseTo\(newSide.rawValue.uppercased())
-                          """
-                    )
-                    return await self?.open(side: newSide, price: entryPrice, stop: stopPrice, timestamp: timestamp)
-                }
-            ),
+//            ReversePositionRule(
+//                riskManager: self.riskManager,
+//                reverseBlock: { [weak self] oldPosition, newSide, entryPrice, stopPrice, timestamp in
+//                    await self?.close(oldPosition, closeType: .half, currentPrice: entryPrice, timestamp: timestamp)
+//                    print("""
+//                                    reverseTo\(newSide.rawValue.uppercased())
+//                          """
+//                    )
+//                    return await self?.open(side: newSide, price: entryPrice, stop: stopPrice, timestamp: timestamp)
+//                }
+//            ),
             TakeProfitRule(
                 closeBlock: { [weak self] position, price, timestamp in
                     await self?.close(position, closeType: .half, currentPrice: price, timestamp: timestamp)
@@ -97,6 +108,7 @@ actor PositionManager {
             ),
             TrailingStopRule(
                 updateTrailingBlock: { [weak self] position, oldStop, newStop, trailingDistance in
+                    await self?.eventManager.notifyStopPriceChanged(id: position.id, reason: "TRAILING", oldStop: oldStop, newStop: newStop)
                     await self?.trailing(position, oldStop: oldStop, newStop: newStop, trailingDistance: trailingDistance)
                     return position
                 }
@@ -107,6 +119,7 @@ actor PositionManager {
 //                positionUpdater: { [weak self] position in await self?.updatePositionState(position) }
 //            ),
         ]
+        print(">: rules: \(rules.map { $0.id }.joined(separator: ", "))")
         await coordinator.setRules(rules)
     }
     
@@ -218,15 +231,18 @@ actor PositionManager {
 
         let qty = await riskManager.positionSize(entry: price, stop: stop)
         let position = Position(
+            id: UUID().uuidString,
             symbol: symbol,
             side: side,
-            firstEntryPrice: price,
             entryPrice: price,
             bestPrice: price,
             qty: qty,
             stopPrice: stop,
-            isTakeProfitTriggered: false
+            openedTimestamp: timestamp,
+            firstEntryPrice: price,
+            isTakeProfitTriggered: false,
         )
+        await eventManager.notifyPositionOpened(id: position.id, side: position.side, qty: position.qty, entryPrice: position.entryPrice, stopPrice: position.stopPrice)
         let (_, pnl) = await riskManager.unreleasedPnl(position, price: price)
         print("""
                 >: open \(side): price: \(formattedPrice(price)), stop: \(formattedPrice(stop)):(\(String(format: "%.2f", abs(price - stop)))), qty: \(formattedQty(qty)), unreleasedPnl: \(String(format: "%+.2f", pnl)), date: \(formattedDate(timestamp))
@@ -241,65 +257,11 @@ actor PositionManager {
         oldStop: Double,
         newStop: Double
     ) async {
-
         let (diff, pnl) = await riskManager.unreleasedPnl(position, price: newStop)
-        
         print("""
                         breakeven (\(formatted(diff))): price: \(formattedPrice(price)), stop: \(formattedPrice(oldStop)) -> \(formattedPrice(newStop)), unrealised pnl: \(String(format: "%+.2f", pnl))
               """
         )
-    }
-    
-    /// Метод добавляет:
-    /// - двойной объем к действующей позиции и меняет цену (entryPrice) на средневзвешанную
-    ///
-    private func addVolume(
-        _ position: Position,
-        price: Double,
-        timestamp: Int64
-    ) async -> Position {
-        var position = position
-        let positionQty = await riskManager.positionSize(entry: price, stop: position.stopPrice)
-        
-        let multiplier: Double = {
-            switch position.additions {
-            case 0: return 0.5
-            case 1: return 0.25
-            case 2: return 0.125
-            default : return 0.0
-            }
-        }()
-        
-        let newQty = positionQty * multiplier
-        
-        guard newQty > 0 else { return position }
-        let totalQty = position.qty + newQty
-        let avgPrice = (position.entryPrice * position.qty +
-                        price * newQty) / totalQty
-        
-        switch position.side {
-        case .long:
-            let minStop = avgPrice + (position.stopPrice - position.entryPrice) * (position.qty / totalQty)
-            position.stopPrice = max(position.stopPrice, minStop)
-            
-        case .short:
-            let maxStop = avgPrice - (position.entryPrice - position.stopPrice) * (position.qty / totalQty)
-            position.stopPrice = min(position.stopPrice, maxStop)
-        }
-        
-        position.entryPrice = avgPrice
-        position.qty = totalQty
-        position.additions += 1
-        position.lastAdditionAt = timestamp
-        position.lastAdditionPrice = price
-        
-        let (_, pnl) = await riskManager.unreleasedPnl(position, price: price)
-        
-        print("""
-                        add qty \(position.additions): \(formattedQty(newQty)) -> \(formattedQty(totalQty)), entryPrice: \(formattedPrice(avgPrice)), current pnl: \(String(format: "%+.2f", pnl))
-              """
-        )
-        return position
     }
 }
 
