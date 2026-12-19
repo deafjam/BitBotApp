@@ -7,15 +7,41 @@
 
 import Foundation
 
-protocol IStrategy: EngineMessageDelegate {
+fileprivate enum `Error`: Swift.Error {
+    case noScale
+    case noBestTicker
+}
+
+protocol IStrategy { }
+
+extension IStrategy {
+    
+    static func getScale(_ symbol: String) async throws -> Scale {
+        let exchangeInfo = try await MarketBackend().fetchInstrumentsInfo(symbol)
+        let symbol = exchangeInfo.result.list.first(where: { $0.symbol == symbol })
+        
+        return try {
+            guard let symbolInfo = symbol else { throw Error.noScale }
+            
+            func scale(from string: String) -> Int {
+                guard let dotIndex = string.firstIndex(of: ".") else { return 1 }
+                let fractionalPart = string[string.index(after: dotIndex)...]
+                let decimalsCount = fractionalPart.count
+                guard decimalsCount > 0 else { return 1 }
+                return Int(pow(10.0, Double(decimalsCount)))
+            }
+            
+            let priceScale = scale(from: symbolInfo.priceFilter.tickSize)
+            let qtyScale = scale(from: symbolInfo.lotSizeFilter.qtyStep)
+            
+            guard priceScale > 0, qtyScale > 0 else { throw Error.noScale }
+            
+            return Scale(priceScale: priceScale, qtyScale: qtyScale)
+        }()
+    }
 }
 
 final actor StrategyA: IStrategy {
-    
-    private enum `Error`: Swift.Error {
-        case noScale
-        case noBestTicker
-    }
     
     private static let symbols = ["BTCUSDT", "FETUSDT", "RENDERUSDT", "WLDUSDT", "NEARUSDT", "ARKMUSDT", "SOLUSDT", "XRPUSDT", "DOGEUSDT", "PEPEUSDT"]
     
@@ -30,11 +56,15 @@ final actor StrategyA: IStrategy {
     private let trendCalculator = TrendCalculator()
     private let bookPressure = BookPressureCalculator()
     private let uiServer: UISocketServer
+    private let broadcaster: WebSocketBroadcaster
+    
+    private var listenerTask: Task<Void, Never>?
     
     init() async throws {
         let symbol = try await Self.getBestTicker().symbol
         self.symbols = [symbol]
         self.scale = try await Self.getScale(symbol)
+        self.broadcaster = WebSocketBroadcaster(subscriptionTopics: ["orderbook.50", "publicTrade", "kline.1"], symbols: symbols)
         self.orderBookSynchronizer = DepthSynchronizer()
         self.signalEngine = SignalEngine(
             orderBook: orderBookSynchronizer.orderBook,
@@ -52,6 +82,30 @@ final actor StrategyA: IStrategy {
         try await self.atrCalculator.fetchHistoryAndWarmUp(symbol: symbol)
         try await self.trendCalculator.fetchHistoryAndWarmUp(symbol: symbol)
         self.positionManager = try await PositionManager(symbol: symbol, scale: scale, eventManager: eventManager)
+        try await broadcaster.start()
+        startListening()
+    }
+    
+    deinit {
+        listenerTask?.cancel()
+    }
+    
+    private func startListening() {
+        listenerTask = Task { [weak self] in
+            guard let broadcaster = self?.broadcaster else { return }
+            
+            for await event in await broadcaster.events() {
+                guard let self else { break }
+                switch event {
+                case .idle:
+                    try? await handleStart()
+                case let .incoming(message):
+                    try? await handleIncoming(message)
+                case .streamFailure:
+                    await handleStreamFailure()
+                }
+            }
+        }
     }
     
     func getSignal(_ update: OrderBookUpdate) async {
@@ -110,11 +164,11 @@ final actor StrategyA: IStrategy {
         }
     }
     
-    func handleStreamFailure() async {
+    private func handleStreamFailure() async {
         await orderBookSynchronizer.orderBook.clear()
     }
     
-    func handleStart() async throws {
+    private func handleStart() async throws {
         try uiServer.start()
     }
     
@@ -131,29 +185,5 @@ final actor StrategyA: IStrategy {
         }
         
         return bestTicker
-    }
-    
-    private static func getScale(_ symbol: String) async throws -> Scale {
-        let exchangeInfo = try await MarketBackend().fetchInstrumentsInfo(symbol)
-        let symbol = exchangeInfo.result.list.first(where: { $0.symbol == symbol })
-        
-        return try {
-            guard let symbolInfo = symbol else { throw Error.noScale }
-            
-            func scale(from string: String) -> Int {
-                guard let dotIndex = string.firstIndex(of: ".") else { return 1 }
-                let fractionalPart = string[string.index(after: dotIndex)...]
-                let decimalsCount = fractionalPart.count
-                guard decimalsCount > 0 else { return 1 }
-                return Int(pow(10.0, Double(decimalsCount)))
-            }
-            
-            let priceScale = scale(from: symbolInfo.priceFilter.tickSize)
-            let qtyScale = scale(from: symbolInfo.lotSizeFilter.qtyStep)
-            
-            guard priceScale > 0, qtyScale > 0 else { throw Error.noScale }
-            
-            return Scale(priceScale: priceScale, qtyScale: qtyScale)
-        }()
     }
 }

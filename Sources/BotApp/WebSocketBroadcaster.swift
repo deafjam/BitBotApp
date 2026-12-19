@@ -1,5 +1,5 @@
 //
-//  Model.swift
+//  WebSocketBroadcaster.swift
 //  Engine
 //
 //  Created by Евгений Котовщиков on 14.05.2026.
@@ -7,41 +7,51 @@
 
 import Foundation
 
-protocol EngineMessageDelegate: AnyObject, Sendable {
+final actor WebSocketBroadcaster {
     
-    var symbols: [String] { get }
-    
-    func handleIncoming(_ message: URLSessionWebSocketTask.Message) async throws
-    func handleStreamFailure() async
-    func handleStart() async throws
-}
-
-final actor BrokerMessagesEngine {
+    public enum EventType {
+        case idle
+        case streamFailure
+        case incoming(_ message: URLSessionWebSocketTask.Message)
+    }
     
     private enum `Error`: Swift.Error {
         case noWebSocketUrl
     }
     
+    private var continuations: [UUID: AsyncStream<EventType>.Continuation] = [:]
     private var streams: [SocketStream] = []
-
     private var lastEventTimestamps: Date?
     
-    init(delegate: EngineMessageDelegate?) async throws {
-        self.delegate = delegate
+    private let args: [String]
+    
+    init(
+        subscriptionTopics: [String],
+        symbols: [String]
+    ) {
+        args = symbols.reduce(into: [String]()) { result, symbol in
+            result += subscriptionTopics.map { "\($0).\(symbol)" }
+        }
     }
     
-    private weak var delegate: EngineMessageDelegate?
+    public func events() -> AsyncStream<EventType> {
+        let id = UUID()
+        let (stream, continuation) = AsyncStream.makeStream(of: EventType.self)
+        continuations[id] = continuation
+        continuation.onTermination = { [weak self] _ in
+            Task {
+                await self?.removeContinuation(id: id)
+            }
+        }
+        
+        return stream
+    }
     
     public func start() async throws {
         try await withThrowingTaskGroup(of: Void.self) { group in
             group.addTask { [weak self] in
-                guard
-                    let args = await self?.delegate?.symbols.flatMap({ ["orderbook.50.\($0)", "publicTrade.\($0)", "kline.1.\($0)"]})
-                else {
-                    return
-                }
-                
-                try await self?.connect(
+                guard let self else { return }
+                try await connect(
                     to: "\(RequestBuilder.api.endpoint.ws)",
                     subscribe: SubscribeRequest(op: "subscribe", args: args)
                 )
@@ -64,13 +74,23 @@ final actor BrokerMessagesEngine {
             }
             group.addTask { [weak self] in
                 guard let self else { return }
-                try await delegate?.handleStart()
+                await emit(.idle)
             }
             try await group.waitForAll()
         }
     }
     
-    func connect(to url: String, withAuth: Bool = false, subscribe: SubscribeRequest) async throws {
+    private func emit(_ event: EventType) {
+        for continuation in continuations.values {
+            continuation.yield(event)
+        }
+    }
+
+    private func removeContinuation(id: UUID) {
+        continuations.removeValue(forKey: id)
+    }
+    
+    private func connect(to url: String, withAuth: Bool = false, subscribe: SubscribeRequest) async throws {
         guard let connectionUrl = URL(string: url) else { throw Error.noWebSocketUrl }
         let session = URLSession(configuration: .default, delegate: nil, delegateQueue: nil)
         let task = session.webSocketTask(with: connectionUrl)
@@ -92,7 +112,7 @@ final actor BrokerMessagesEngine {
         streams.append(stream)
     }
     
-    func disconnect() async {
+    public func disconnect() async {
         for stream in streams {
             stream.cancel()
         }
@@ -133,12 +153,12 @@ final actor BrokerMessagesEngine {
     private func handleStreamFailure() async {
         print(">: Инициирован аварийный перезапуск сети...")
         await disconnect()
-        await delegate?.handleStreamFailure()
+        emit(.streamFailure)
         try? await Task.sleep(nanoseconds: 2_000_000_000)
         try? await start()
     }
     
     private func handleIncomingMessage(_ message: URLSessionWebSocketTask.Message) async throws {
-        try await delegate?.handleIncoming(message)
+        emit(.incoming(message))
     }
 }
