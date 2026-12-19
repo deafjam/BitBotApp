@@ -18,10 +18,10 @@ extension IStrategy {
     
     static func getScale(_ symbol: String) async throws -> Scale {
         let exchangeInfo = try await MarketBackend().fetchInstrumentsInfo(symbol)
-        let symbol = exchangeInfo.result.list.first(where: { $0.symbol == symbol })
+        let symbolInfo = exchangeInfo.result.list.first(where: { $0.symbol == symbol })
         
         return try {
-            guard let symbolInfo = symbol else { throw Error.noScale }
+            guard let symbolInfo else { throw Error.noScale }
             
             func scale(from string: String) -> Int {
                 guard let dotIndex = string.firstIndex(of: ".") else { return 1 }
@@ -36,7 +36,7 @@ extension IStrategy {
             
             guard priceScale > 0, qtyScale > 0 else { throw Error.noScale }
             
-            return Scale(priceScale: priceScale, qtyScale: qtyScale)
+            return Scale(symbol: symbol, priceScale: priceScale, qtyScale: qtyScale)
         }()
     }
 }
@@ -48,7 +48,7 @@ final actor StrategyA: IStrategy {
     internal let scale: Scale
     internal let symbols: [String]
     private let signalEngine: SignalEngine
-    private let stringParser: ByBitStringParser?
+    private let stringParser: ByBitStringParser
     private let orderBookSynchronizer: DepthSynchronizer
     private let tradeBuffer = TradeBuffer()
     private let positionManager: PositionManager?
@@ -124,7 +124,7 @@ final actor StrategyA: IStrategy {
 //                if !text.contains("orderbook") && !text.contains("publicTrade") {
 //                    print(">: text: \(text)")
 //                }
-            guard let updateEvent = stringParser?.parseEvent(from: text) else { return }
+            guard let updateEvent = stringParser.parseEvent(from: text) else { return }
             switch updateEvent {
             case let .depth(update):
                 await signalEngine.update(update)

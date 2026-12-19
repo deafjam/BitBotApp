@@ -10,7 +10,7 @@ struct BotApp {
     
     static func main() async throws {
         do {
-            Self.strategy = try await StrategyA()
+            Self.strategy = try await StrategyB()
         } catch {
             print(">: error: \(error)")
         }

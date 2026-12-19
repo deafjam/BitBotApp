@@ -9,6 +9,7 @@ import Foundation
 
 nonisolated struct Scale: Sendable {
     
+    let symbol: String
     let priceScale: Int
     let qtyScale: Int
     
